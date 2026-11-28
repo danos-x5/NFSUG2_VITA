@@ -500,6 +500,11 @@ struct Frame
 // Game hook: tag for the draw being recorded; null: 0.
 extern uint8_t (*g_drawTag)();
 
+#ifdef DEV_TOOLS
+// debug_occlusion_frames: label of the next frame the renderer measures; -1 none.
+extern std::atomic<int> g_occlusionRequest;
+#endif
+
 // What optimised_particles switches.
 struct ParticleOptions
 {

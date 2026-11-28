@@ -190,6 +190,7 @@ const Setting s_table[] =
     INT("debug_merge_limit", Developer, 1000, 0, 100000, 100, "Largest number of draws merged.", 0),
     INT("debug_plan_check", Developer, 0, 0, 100000, 1, "Every Nth frame is drawn as recorded and as planned, and compared.", 0),
     STR("debug_shot_frames", Developer, "", "Race frames to save as shot_N.bmp: a,b,c; fN rendered frame N, lN N frames after loading.", DT),
+    STR("debug_occlusion_frames", Developer, "", "Frames (as debug_shot_frames) whose draws with no visible pixel are counted; occlusion_N.csv.", DT),
     INT("debug_control_type", Developer, 0, 0, 5, 1, "Plays with this Control Type (1 to 4, 5 Custom) without storing it; 0 uses registry.txt.", DS),
     BOOL("debug_draw_hash", Developer, 0, "Hash each draw.", 0),
     BOOL("debug_scene_finish", Developer, 0, "Wait for the GPU after each scene.", 0),

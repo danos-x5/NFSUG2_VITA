@@ -2164,8 +2164,147 @@ void FrameRenderer::draw(Recorder& r, const render::Frame& frame, uint32_t index
     c.fragment = pr.fragment;
 
     sceGxmSetVertexStream(context, 0, d.vertices);
+#ifdef DEV_TOOLS
+    if (m_occlusionPass && &r == &m_main)
+    {
+        sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_EQUAL);
+        sceGxmSetFrontDepthWriteEnable(context, SCE_GXM_DEPTH_WRITE_DISABLED);
+        sceGxmSetFrontVisibilityTestIndex(context, m_occlusionIndex);
+        c.last.depthFunc = 0xff;
+    }
+#endif
     sceGxmDraw(context, primitiveType(s.primitive), SCE_GXM_INDEX_FORMAT_U16, d.indices ? d.indices : m_sequence, d.count);
 }
+
+#ifdef DEV_TOOLS
+// Clears the visibility buffer; outside a scene.
+bool FrameRenderer::startOcclusion()
+{
+    const uint32_t bytes = 4 * OcclusionMax * 4;
+    if (m_visibilityUid < 0)
+    {
+        m_visibilityUid = sceKernelAllocMemBlock("gxm_visibility", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW, bytes,
+                                                 nullptr);
+        void* base = nullptr;
+        if (m_visibilityUid < 0 || sceKernelGetMemBlockBase(m_visibilityUid, &base) < 0
+            || sceGxmMapMemory(base, bytes, SCE_GXM_MEMORY_ATTRIB_RW) < 0)
+        {
+            logError("gxm: occlusion check: visibility buffer not allocated (0x%08x)", unsigned(m_visibilityUid));
+            m_visibilityUid = -1;
+            return false;
+        }
+        m_visibility = static_cast<uint32_t*>(base);
+    }
+    memset(m_visibility, 0, bytes);
+    m_occlusionDraws.clear();
+    const int error = sceGxmSetVisibilityBuffer(m_context, m_visibility, OcclusionMax * 4);
+    if (error < 0)
+        logError("gxm: occlusion check: sceGxmSetVisibilityBuffer failed: 0x%08x", unsigned(error));
+    return error >= 0;
+}
+
+// After a scene's draws: each depth-writing, unblended draw again, counting its samples on the finished depth.
+void FrameRenderer::replayOcclusion(const render::Frame& frame, uint32_t scene, const ScenePlan& p)
+{
+    sceGxmSetFrontVisibilityTestOp(m_context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
+    sceGxmSetFrontVisibilityTestEnable(m_context, SCE_GXM_VISIBILITY_TEST_ENABLED);
+    m_occlusionPass = true;
+    for (uint32_t n = 0; n < p.orderCount && m_occlusionDraws.size() < OcclusionMax; ++n)
+    {
+        const uint32_t index = m_order[p.firstOrder + n];
+        const render::DrawCall& d = frame.draws[index];
+        const render::DrawState& s = d.state;
+        if (!d.count || (!d.indices && d.count > 65536) || !s.depthEnable || !s.depthWrite || s.blendEnable)
+            continue;
+        m_occlusionIndex = uint32_t(m_occlusionDraws.size());
+        m_occlusionDraws.push_back({scene, index});
+        draw(m_main, frame, index);
+    }
+    m_occlusionPass = false;
+    sceGxmSetFrontVisibilityTestEnable(m_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
+}
+
+// Waits for the GPU, then logs each scene's replayed draws with no visible sample and writes occlusion_N.csv.
+void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
+{
+    sceGxmFinish(m_context);
+    const auto prims = [](const render::DrawCall& d)
+    {
+        return d.state.primitive == render::PrimitiveTriangles ? d.count / 3 : d.count > 2 ? d.count - 2 : 0;
+    };
+    char path[96];
+    snprintf(path, sizeof(path), "ux0:data/NeedForSpeedUnderground2/occlusion_%d.csv", label);
+    FILE* f = fopen(path, "w");
+    if (f)
+        fprintf(f, "scene,draw,width,height,vp,fp,alpha_test,prims,samples,texture0\n");
+    struct Sum
+    {
+        uint32_t draws = 0, prims = 0, hiddenDraws = 0, hiddenPrims = 0;
+    };
+    std::vector<Sum> scenes(frame.sceneCount);
+    Sum programs[64];
+    uint32_t biggest = 0;
+    for (uint32_t k = 0; k < m_occlusionDraws.size(); ++k)
+    {
+        const OcclusionDraw& o = m_occlusionDraws[k];
+        uint32_t samples = 0;
+        for (uint32_t core = 0; core < 4; ++core)
+            samples += m_visibility[core * OcclusionMax + k];
+        const render::DrawCall& d = frame.draws[o.draw];
+        const uint32_t n = prims(d);
+        Sum& s = scenes[o.scene];
+        ++s.draws;
+        s.prims += n;
+        s.hiddenDraws += samples == 0;
+        s.hiddenPrims += samples == 0 ? n : 0;
+        if (f)
+            fprintf(f, "%u,%u,%u,%u,%s,%u,%u,%u,%u,%p\n", unsigned(o.scene), unsigned(o.draw),
+                    unsigned(frame.scenes[o.scene].width), unsigned(frame.scenes[o.scene].height),
+                    render::vertexProgram(render::VertexProgram(d.state.vertexProgram)).name,
+                    unsigned(d.state.fragmentProgram), unsigned(d.state.alphaTest), unsigned(n), unsigned(samples),
+                    static_cast<const void*>(d.state.textures[0]));
+    }
+    if (f)
+        fclose(f);
+    for (uint32_t i = 0; i < frame.sceneCount; ++i)
+        if (scenes[i].draws > scenes[biggest].draws)
+            biggest = i;
+    for (uint32_t k = 0; k < m_occlusionDraws.size(); ++k)
+    {
+        const OcclusionDraw& o = m_occlusionDraws[k];
+        if (o.scene != biggest)
+            continue;
+        uint32_t samples = 0;
+        for (uint32_t core = 0; core < 4; ++core)
+            samples += m_visibility[core * OcclusionMax + k];
+        const render::DrawCall& d = frame.draws[o.draw];
+        Sum& s = programs[d.state.vertexProgram & 63];
+        ++s.draws;
+        s.prims += prims(d);
+        s.hiddenDraws += samples == 0;
+        s.hiddenPrims += samples == 0 ? prims(d) : 0;
+    }
+    for (uint32_t i = 0; i < frame.sceneCount; ++i)
+    {
+        const Sum& s = scenes[i];
+        if (s.draws)
+            logInfo("gxm: occlusion check %d, scene %u (%ux%u): %u depth-writing draws (%u prims), %u with no visible "
+                    "pixel (%u prims, %.1f%%)", label, unsigned(i), unsigned(frame.scenes[i].width),
+                    unsigned(frame.scenes[i].height), unsigned(s.draws), unsigned(s.prims), unsigned(s.hiddenDraws),
+                    unsigned(s.hiddenPrims), s.prims ? 100.0 * s.hiddenPrims / s.prims : 0.0);
+    }
+    for (uint32_t v = 0; v < 64; ++v)
+    {
+        const Sum& s = programs[v];
+        if (s.draws)
+            logInfo("gxm: occlusion check %d, scene %u, %s: %u draws (%u prims), %u hidden (%u prims)", label,
+                    unsigned(biggest), render::vertexProgram(render::VertexProgram(v)).name, unsigned(s.draws),
+                    unsigned(s.prims), unsigned(s.hiddenDraws), unsigned(s.hiddenPrims));
+    }
+    logInfo("gxm: occlusion check %d: %u draws replayed, %s %s", label, unsigned(m_occlusionDraws.size()),
+            f ? "written to" : "could not write", path);
+}
+#endif
 
 // The same draw with precomputed objects: a vertex state when the vertex constants change, a fragment state when
 // its constants, textures or samplers change, and a precomputed draw. Their memory and uniform buffers come from the
@@ -2577,6 +2716,13 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
     m_main.precomputed = m_precomputed.load(std::memory_order_relaxed);
     for (Worker* w : m_workers)
         w->recorder.precomputed = m_main.precomputed;
+#ifdef DEV_TOOLS
+    int occlusion = render::g_occlusionRequest.exchange(-1, std::memory_order_acq_rel);
+    if (occlusion >= 0 && !startOcclusion())
+        occlusion = -1;
+    if (occlusion >= 0)
+        m_main.precomputed = false;
+#endif
     const bool lastWritesDone = !shown.presentScene;
 
     // Where each scene draws, and its draws in order: the colour clears carried to it first.
@@ -2726,6 +2872,9 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
         if (limited)
             beginUs += perf::now() - beginStart;
         bool recorded = lists && p.jobCount;
+#ifdef DEV_TOOLS
+        recorded = recorded && occlusion < 0;
+#endif
         for (uint32_t j = 0; j < p.jobCount && recorded; ++j)
         {
             const Job& job = m_jobs[p.firstJob + j];
@@ -2751,6 +2900,10 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
             m_main.state.reset(p.scaleX, p.scaleY);
             for (uint32_t n = 0; n < p.orderCount; ++n)
                 draw(m_main, frame, m_order[p.firstOrder + n]);
+#ifdef DEV_TOOLS
+            if (occlusion >= 0 && d)
+                replayOcclusion(frame, i, p);
+#endif
         }
         const bool last = i + 1 == sceneCount;
         stall::mark(stall::g_gxm.render, "end_scene");
@@ -2792,6 +2945,10 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
         }
     }
     stall::mark(stall::g_gxm.render, "scenes_done");
+#ifdef DEV_TOOLS
+    if (occlusion >= 0)
+        finishOcclusion(frame, occlusion);
+#endif
 #ifdef DEV_TOOLS
     if (log)
         s_sceneLogHead.fetch_add(1, std::memory_order_release);

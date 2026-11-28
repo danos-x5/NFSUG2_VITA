@@ -6,6 +6,11 @@
 
 namespace pf { namespace render {
 
+#ifdef DEV_TOOLS
+std::atomic<int> g_occlusionRequest{-1};
+#endif
+
+
 namespace
 {
 

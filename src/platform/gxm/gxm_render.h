@@ -497,6 +497,20 @@ private:
     bool                        m_checkPass = false;
 #ifdef DEV_TOOLS
     bool                        m_sceneLog = false;     // setting gpu_scene_log
+    // debug_occlusion_frames: depth-writing draws replayed with depth EQUAL and the visibility test.
+    struct OcclusionDraw
+    {
+        uint32_t    scene, draw;
+    };
+    static const uint32_t       OcclusionMax = 16384;   // visibility indices per GPU core
+    std::vector<OcclusionDraw>  m_occlusionDraws;
+    SceUID                      m_visibilityUid = -1;
+    uint32_t*                   m_visibility = nullptr; // OcclusionMax words per GPU core
+    bool                        m_occlusionPass = false;
+    uint32_t                    m_occlusionIndex = 0;
+    bool startOcclusion();
+    void replayOcclusion(const render::Frame& frame, uint32_t scene, const ScenePlan& p);
+    void finishOcclusion(const render::Frame& frame, int label);
 #endif
     NFSU_DEV_FIELD(uint32_t, m_skipVp, 0);              // debug_skip_vp: program bit mask not drawn
     NFSU_DEV_FIELD(uint32_t, m_skipFp, 0);              // debug_skip_fp

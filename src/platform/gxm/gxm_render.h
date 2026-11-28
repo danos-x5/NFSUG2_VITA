@@ -272,6 +272,7 @@ private:
         SceGxmShaderPatcherId           id = nullptr;
         const SceGxmProgram*            program = nullptr;
         std::vector<const SceGxmProgramParameter*> fields;
+        std::vector<int16_t>            direct;             // per field: float offset for memcpy, -1 uses the library
         uint32_t                        uniformBytes = 0;   // default uniform buffer
     };
     struct FragmentProgram
@@ -279,6 +280,7 @@ private:
         SceGxmShaderPatcherId           id = nullptr;
         const SceGxmProgram*            program = nullptr;
         std::vector<const SceGxmProgramParameter*> fields;
+        std::vector<int16_t>            direct;             // as VertexProgram::direct
         uint32_t                        uniformBytes = 0;
         unsigned int                    units[render::MaxSamplers] = {};
         bool                            owned = false;      // registered here (not a copy of another entry)
@@ -326,6 +328,14 @@ private:
         bool                    precomputed = false;    // m_precomputed at the start of the frame
         FramePool               data{"gxm_draws", 512 * 1024};
         HostArena               words;
+        struct CachedTexture
+        {
+            const void*         key = nullptr;
+            SceGxmTexture       base;
+            render::Sampler     sampler;
+            SceGxmTexture       result;
+        };
+        CachedTexture           textures[64];           // samplerTexture results (gxm_texture_cache)
     };
     // A thread recording command lists: a deferred context and the pools its memory callbacks draw from.
     struct Worker
@@ -405,9 +415,11 @@ private:
     void drawPrecomputed(Recorder& recorder, const render::Frame& frame, uint32_t index);
     void setFixedState(ContextState& c, SceGxmContext* context, const render::Frame& frame, const render::DrawCall& d,
                        bool first);
-    SceGxmTexture samplerTexture(const render::DrawState& s, uint32_t i) const;
+    SceGxmTexture samplerTexture(Recorder& r, const render::DrawState& s, uint32_t i) const;
+    SceGxmTexture buildTexture(const render::DrawState& s, uint32_t i) const;
     void upload(void* buffer, const render::UniformField* fields, uint8_t count,
-                const std::vector<const SceGxmProgramParameter*>& parameters, const float* constants);
+                const std::vector<const SceGxmProgramParameter*>& parameters, const std::vector<int16_t>& direct,
+                const float* constants);
     // Command lists (setting gxm_lists): workers on the render core, core 3 (core3_tasks=helpers) and core 2 record the
     // frame's scenes in ranges; the immediate context executes the lists in order.
     void initLists();
@@ -471,7 +483,9 @@ private:
     std::map<uint32_t, SceGxmRenderTarget*>                 m_targets;
 
     // Render thread (and workers, read only while they record).
-    std::atomic<bool>           m_precomputed{true};    // precomputed states and draws (setting gxm_precomputed)
+    std::atomic<bool>           m_precomputed{false};   // precomputed states and draws (setting gxm_precomputed)
+    bool                        m_directUniforms = true;    // setting gxm_direct_uniforms
+    bool                        m_textureCache = true;      // setting gxm_texture_cache
     NFSU_DEV_FIELD(bool, m_cullSwap, false);            // D3DCULL_CW drawn as SCE_GXM_CULL_CCW and back (cull_swap)
     Recorder                    m_main;                 // the immediate context
     std::vector<DrawPrograms>   m_programs;             // per draw of the frame being drawn

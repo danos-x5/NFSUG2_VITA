@@ -225,6 +225,38 @@ uint32_t uniformBytes(const SceGxmProgram* program, const render::UniformField* 
     return alignUp(bytes, 16);
 }
 
+// Per field: float offset where memcpy equals sceGxmSetUniformDataF.
+std::vector<int16_t> directOffsets(const render::UniformField* fields,
+                                   const std::vector<const SceGxmProgramParameter*>& parameters, uint32_t bytes,
+                                   uint32_t* directCount)
+{
+    std::vector<int16_t> direct(parameters.size(), -1);
+    std::vector<uint8_t> viaLibrary(bytes), viaCopy(bytes);
+    std::vector<float> values;
+    for (size_t i = 0; i < parameters.size(); ++i)
+    {
+        if (!parameters[i] || !fields[i].count)
+            continue;
+        const uint32_t index = sceGxmProgramParameterGetResourceIndex(parameters[i]);
+        if ((index + fields[i].count) * 4 > bytes || index > 0x7fff)
+            continue;
+        values.resize(fields[i].count);
+        for (uint32_t k = 0; k < fields[i].count; ++k)
+            values[k] = 1.0f + 0.37f * float(k) - (k & 1 ? 1000.5f : 0.0f);
+        memset(viaLibrary.data(), 0x5a, bytes);
+        memset(viaCopy.data(), 0x5a, bytes);
+        if (sceGxmSetUniformDataF(viaLibrary.data(), parameters[i], 0, fields[i].count, values.data()) != 0)
+            continue;
+        memcpy(viaCopy.data() + index * 4, values.data(), fields[i].count * 4);
+        if (memcmp(viaLibrary.data(), viaCopy.data(), bytes) == 0)
+        {
+            direct[i] = int16_t(index);
+            ++*directCount;
+        }
+    }
+    return direct;
+}
+
 }
 
 // ---- HostArena -----------------------------------------------------------------------------------------------------
@@ -676,7 +708,9 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
     m_main.context = context;
     m_uploadLock = new Mutex("gxm_uploads");
     m_uploadDone = new CondVar("gxm_uploads", *m_uploadLock);
-    m_precomputed = NFSU_RENDER_FAST("gxm_precomputed");
+    m_precomputed = NFSU_DEV_BOOL("gxm_precomputed", false);
+    m_directUniforms = NFSU_RENDER_FAST("gxm_direct_uniforms");
+    m_textureCache = NFSU_RENDER_FAST("gxm_texture_cache");
     logInfo("gxm: %s draws", m_precomputed ? "precomputed" : "immediate");
     NFSU_DEV_SET(m_cullSwap, NFSU_DEV_BOOL("cull_swap", false));
     if (m_cullSwap)
@@ -735,6 +769,7 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
             fatal("shader %s cannot be registered", name);
         return program;
     };
+    uint32_t directFields = 0, totalFields = 0;
     for (int v = 0; v < render::VpCount; ++v)
     {
         const render::VertexProgramInfo& info = render::vertexProgram(render::VertexProgram(v));
@@ -750,6 +785,8 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
         for (uint8_t i = 0; i < info.fieldCount; ++i)
             p.fields.push_back(sceGxmProgramFindParameterByName(p.program, info.fields[i].name));
         p.uniformBytes = uniformBytes(p.program, info.fields, p.fields);
+        p.direct = directOffsets(info.fields, p.fields, p.uniformBytes, &directFields);
+        totalFields += uint32_t(std::count_if(p.fields.begin(), p.fields.end(), [](const void* f) { return f; }));
     }
     static const char* const Precisions[] = { "full", "half" };
     const bool shaderHalf = NFSU_DEV_CHOICE("shader_precision", Precisions, 2, 0) == 1;
@@ -797,6 +834,8 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
             for (uint8_t i = 0; i < info.fieldCount; ++i)
                 p.fields.push_back(sceGxmProgramFindParameterByName(p.program, info.fields[i].name));
             p.uniformBytes = uniformBytes(p.program, info.fields, p.fields);
+            p.direct = directOffsets(info.fields, p.fields, p.uniformBytes, &directFields);
+            totalFields += uint32_t(std::count_if(p.fields.begin(), p.fields.end(), [](const void* f) { return f; }));
             for (uint8_t s = 0; s < info.samplers; ++s)
             {
                 char sampler[8] = "uTex0";
@@ -806,6 +845,9 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
             }
         }
     }
+    logInfo("gxm: shader constants: %u of %u fields copied straight into the uniform buffer, the rest through "
+            "sceGxmSetUniformDataF (gxm_direct_uniforms %s)", unsigned(directFields), unsigned(totalFields),
+            m_directUniforms ? "on" : "off");
     if (shaderHalf)
         logInfo("gxm: fragment programs in half precision (shader_precision=half); %u of %u _half programs not "
                 "linked (compile pending): those stay full", unsigned(halfMissing), unsigned(halfPrograms));
@@ -1957,17 +1999,43 @@ void FrameRenderer::preparePrograms(const render::Frame& frame)
 }
 
 void FrameRenderer::upload(void* buffer, const render::UniformField* fields, uint8_t count,
-                           const std::vector<const SceGxmProgramParameter*>& parameters, const float* constants)
+                           const std::vector<const SceGxmProgramParameter*>& parameters,
+                           const std::vector<int16_t>& direct, const float* constants)
 {
     for (uint8_t i = 0; i < count && i < parameters.size(); ++i)
     {
-        if (parameters[i])
+        if (!parameters[i])
+            continue;
+        if (m_directUniforms && i < direct.size() && direct[i] >= 0)
+            memcpy(static_cast<float*>(buffer) + direct[i], constants + fields[i].offset, fields[i].count * 4u);
+        else
             sceGxmSetUniformDataF(buffer, parameters[i], 0, fields[i].count, constants + fields[i].offset);
     }
 }
 
 // Texture of sampler i of a draw with the sampler's modes; black without a texture.
-SceGxmTexture FrameRenderer::samplerTexture(const render::DrawState& s, uint32_t i) const
+SceGxmTexture FrameRenderer::samplerTexture(Recorder& r, const render::DrawState& s, uint32_t i) const
+{
+    if (!m_textureCache)
+        return buildTexture(s, i);
+    const void* key = !s.textures[i] ? static_cast<const void*>(m_black) : static_cast<const void*>(s.textures[i]);
+    const Texture* t = !s.textures[i] ? m_black
+                     : s.textures[i] == m_backSentinel ? &m_backBuffer : static_cast<const Texture*>(s.textures[i]);
+    const render::Sampler& sm = s.samplers[i];
+    const uintptr_t hash = (reinterpret_cast<uintptr_t>(key) >> 4) ^ sm.addressU ^ uint32_t(sm.addressV) << 2
+                         ^ uint32_t(sm.filter) << 4 ^ uint32_t(sm.mip) << 6;
+    Recorder::CachedTexture& e = r.textures[(hash ^ hash >> 6) % (sizeof(r.textures) / sizeof(r.textures[0]))];
+    if (e.key == key && memcmp(&e.base, &t->texture, sizeof(SceGxmTexture)) == 0
+        && memcmp(&e.sampler, &sm, sizeof(sm)) == 0)
+        return e.result;
+    e.key = key;
+    e.base = t->texture;
+    e.sampler = sm;
+    e.result = buildTexture(s, i);
+    return e.result;
+}
+
+SceGxmTexture FrameRenderer::buildTexture(const render::DrawState& s, uint32_t i) const
 {
     const Texture* t = !s.textures[i] ? m_black
                      : s.textures[i] == m_backSentinel ? &m_backBuffer : static_cast<const Texture*>(s.textures[i]);
@@ -2058,15 +2126,15 @@ void FrameRenderer::draw(Recorder& r, const render::Frame& frame, uint32_t index
         void* buffer = nullptr;
         sceGxmReserveVertexDefaultUniformBuffer(context, &buffer);
         upload(buffer, vinfo.fields, vinfo.fieldCount, m_vertexPrograms[s.vertexProgram].fields,
-               frame.constants + d.vertexConstants);
+               m_vertexPrograms[s.vertexProgram].direct, frame.constants + d.vertexConstants);
     }
     if ((programs || d.fragmentConstants != c.fragmentConstants) && finfo.fieldCount
         && d.fragmentConstants != render::NoConstants)
     {
         void* buffer = nullptr;
         sceGxmReserveFragmentDefaultUniformBuffer(context, &buffer);
-        upload(buffer, finfo.fields, finfo.fieldCount, m_fragmentPrograms[s.fragmentProgram][variant(s)].fields,
-               frame.constants + d.fragmentConstants);
+        const FragmentProgram& program = m_fragmentPrograms[s.fragmentProgram][variant(s)];
+        upload(buffer, finfo.fields, finfo.fieldCount, program.fields, program.direct, frame.constants + d.fragmentConstants);
     }
     c.vertexConstants = d.vertexConstants;
     c.fragmentConstants = d.fragmentConstants;
@@ -2077,7 +2145,7 @@ void FrameRenderer::draw(Recorder& r, const render::Frame& frame, uint32_t index
         if (!programs && s.textures[i] == c.last.textures[i]
             && memcmp(&s.samplers[i], &c.last.samplers[i], sizeof(render::Sampler)) == 0)
             continue;
-        const SceGxmTexture texture = samplerTexture(s, i);
+        const SceGxmTexture texture = samplerTexture(r, s, i);
         sceGxmSetFragmentTexture(context, fp.units[i], &texture);
     }
     setFixedState(c, context, frame, d, first);
@@ -2122,7 +2190,7 @@ void FrameRenderer::drawPrecomputed(Recorder& r, const render::Frame& frame, uin
             void* buffer = pool.allocate(pr.vertex->uniformBytes, 16);
             if (vinfo.fieldCount && d.vertexConstants != render::NoConstants)
                 upload(buffer, vinfo.fields, vinfo.fieldCount, m_vertexPrograms[s.vertexProgram].fields,
-                       frame.constants + d.vertexConstants);
+                       m_vertexPrograms[s.vertexProgram].direct, frame.constants + d.vertexConstants);
             else
                 memset(buffer, 0, pr.vertex->uniformBytes);
             sceGxmPrecomputedVertexStateSetDefaultUniformBuffer(state, buffer);
@@ -2143,14 +2211,14 @@ void FrameRenderer::drawPrecomputed(Recorder& r, const render::Frame& frame, uin
         error = sceGxmPrecomputedFragmentStateInit(state, pr.fragment->program, memory);
         for (uint8_t i = 0; i < finfo.samplers && !error; ++i)
         {
-            const SceGxmTexture texture = samplerTexture(s, i);
+            const SceGxmTexture texture = samplerTexture(r, s, i);
             error = sceGxmPrecomputedFragmentStateSetTexture(state, fp.units[i], &texture);
         }
         if (!error && pr.fragment->uniformBytes)
         {
             void* buffer = pool.allocate(pr.fragment->uniformBytes, 16);
             if (finfo.fieldCount && d.fragmentConstants != render::NoConstants)
-                upload(buffer, finfo.fields, finfo.fieldCount, fp.fields, frame.constants + d.fragmentConstants);
+                upload(buffer, finfo.fields, finfo.fieldCount, fp.fields, fp.direct, frame.constants + d.fragmentConstants);
             else
                 memset(buffer, 0, pr.fragment->uniformBytes);
             sceGxmPrecomputedFragmentStateSetDefaultUniformBuffer(state, buffer);

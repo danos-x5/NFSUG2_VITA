@@ -1729,6 +1729,7 @@ const FrameRenderer::VertexEntry* FrameRenderer::vertexProgram(uint8_t program, 
     entry.drawSize = sceGxmGetPrecomputedDrawSize(result);
     entry.stateSize = sceGxmGetPrecomputedVertexStateSize(result);
     entry.uniformBytes = p.uniformBytes;
+    entry.reservedBytes = sceGxmProgramGetDefaultUniformBufferSize(p.program);
     return &entry;
 }
 
@@ -1812,6 +1813,7 @@ const FrameRenderer::FragmentEntry* FrameRenderer::createFragment(uint64_t key)
     entry.program = result;
     entry.stateSize = sceGxmGetPrecomputedFragmentStateSize(result);
     entry.uniformBytes = p.uniformBytes;
+    entry.reservedBytes = sceGxmProgramGetDefaultUniformBufferSize(p.program);
     return &entry;
 }
 
@@ -2121,20 +2123,27 @@ void FrameRenderer::draw(Recorder& r, const render::Frame& frame, uint32_t index
     }
     const render::VertexProgramInfo& vinfo = render::vertexProgram(render::VertexProgram(s.vertexProgram));
     const render::FragmentProgramInfo& finfo = render::fragmentProgram(render::FragmentProgram(s.fragmentProgram));
-    if ((programs || d.vertexConstants != c.vertexConstants) && vinfo.fieldCount && d.vertexConstants != render::NoConstants)
+    // Same uniforms as drawPrecomputed: a draw without constants gets zeros, not the previous draw's values.
+    if ((programs || d.vertexConstants != c.vertexConstants) && pr.vertex->uniformBytes)
     {
         void* buffer = nullptr;
         sceGxmReserveVertexDefaultUniformBuffer(context, &buffer);
-        upload(buffer, vinfo.fields, vinfo.fieldCount, m_vertexPrograms[s.vertexProgram].fields,
-               m_vertexPrograms[s.vertexProgram].direct, frame.constants + d.vertexConstants);
+        if (vinfo.fieldCount && d.vertexConstants != render::NoConstants)
+            upload(buffer, vinfo.fields, vinfo.fieldCount, m_vertexPrograms[s.vertexProgram].fields,
+                   m_vertexPrograms[s.vertexProgram].direct, frame.constants + d.vertexConstants);
+        else
+            memset(buffer, 0, pr.vertex->reservedBytes);
     }
-    if ((programs || d.fragmentConstants != c.fragmentConstants) && finfo.fieldCount
-        && d.fragmentConstants != render::NoConstants)
+    if ((programs || d.fragmentConstants != c.fragmentConstants) && pr.fragment->uniformBytes)
     {
         void* buffer = nullptr;
         sceGxmReserveFragmentDefaultUniformBuffer(context, &buffer);
         const FragmentProgram& program = m_fragmentPrograms[s.fragmentProgram][variant(s)];
-        upload(buffer, finfo.fields, finfo.fieldCount, program.fields, program.direct, frame.constants + d.fragmentConstants);
+        if (finfo.fieldCount && d.fragmentConstants != render::NoConstants)
+            upload(buffer, finfo.fields, finfo.fieldCount, program.fields, program.direct,
+                   frame.constants + d.fragmentConstants);
+        else
+            memset(buffer, 0, pr.fragment->reservedBytes);
     }
     c.vertexConstants = d.vertexConstants;
     c.fragmentConstants = d.fragmentConstants;

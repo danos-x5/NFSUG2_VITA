@@ -296,11 +296,13 @@ private:
         SceGxmVertexProgram*    program = nullptr;
         uint8_t                 source = 0;         // render::VertexProgram
         uint32_t                drawSize = 0, stateSize = 0, uniformBytes = 0;
+        uint32_t                reservedBytes = 0;  // sceGxmReserveVertexDefaultUniformBuffer's size
     };
     struct FragmentEntry
     {
         SceGxmFragmentProgram*  program = nullptr;
         uint32_t                stateSize = 0, uniformBytes = 0;
+        uint32_t                reservedBytes = 0;  // sceGxmReserveFragmentDefaultUniformBuffer's size
     };
     struct DrawPrograms
     {

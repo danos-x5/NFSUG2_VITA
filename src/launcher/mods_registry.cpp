@@ -18,8 +18,6 @@ namespace ug2 { namespace mods {
 namespace
 {
 
-#define Peugeot "1336664028-Peugeot-106/CARS/PEUGOT106/"
-
 #ifdef DEV_SETTINGS
 const char* const BayviewName = "'Bayview's Best' Car Pack";
 const char* const BayviewIni = "scripts/NFSU2VitaBayviewsBest.ini";
@@ -139,29 +137,25 @@ Source s_sources[SourceCount] =
             { "Misc", "EnableMusic", "1", false },
             { "Misc", "AllowMultipleInstances", "0", false },
         },
-        {   // ExtraOptions 5.1.0.1340 [Gameplay] UnlockRegionalCars: the EU cars' files, from nfs-cars.com
+        {   // ExtraOptions 5.1.0.1340 [Gameplay] UnlockRegionalCars: the EU cars of "Regional US and EU Cars REUP"
             "EU Car Content",
             "",
-            "nfs-cars.com",
+            "MediaFire, via nfsmods.xyz",
             {
                 {
-                    "https://www.nfs-cars.com/files/download/send/12864/1378722709-peugeot-106.rar", "", "",
-                    16569308, "df9033ca81f547a3c31d93ed1d8b5640346238b257ad6fb67e546abdba19bce3",
-                    {
-                        { Peugeot "GEOMETRY.BIN", "CARS/PEUGOT106/GEOMETRY.BIN", 7456896 },
-                        { Peugeot "TEXTURES.BIN", "CARS/PEUGOT106/TEXTURES.BIN", 848128 },
-                        { Peugeot "VINYLS.BIN", "CARS/PEUGOT106/VINYLS.BIN", 14280896 },
-                        { Peugeot "PARTS_ANIMATIONS.bin", "CARS/PEUGOT106/PARTS_ANIMATIONS.bin", 32704 },
-                    },
-                },
-                {
-                    "https://www.nfs-cars.com/files/download/send/11528/1336664706-Opel-Corsa.zip", "", "",
-                    17900721, "5c976031a541ad6acef6d40e1b79951bd0c9242893fed566f4a4fcb181cf97a5",
+                    "https://www.mediafire.com/file/ayagoftrnkmuzrn/Regional_US_and_EU_Cars.zip/file",
+                    "https://download#.mediafire.com/*/ayagoftrnkmuzrn/*",
+                    "Regional_US_and_EU_Cars.zip",
+                    73056710, "3af185903b45cff153eb4ee7f333d50e9b122128082d54ae0597ee6ca28cb6e4",
                     {
                         { "CARS/CORSA/GEOMETRY.BIN", "CARS/CORSA/GEOMETRY.BIN", 7730192 },
                         { "CARS/CORSA/TEXTURES.BIN", "CARS/CORSA/TEXTURES.BIN", 752384 },
                         { "CARS/CORSA/VINYLS.BIN", "CARS/CORSA/VINYLS.BIN", 14542016 },
                         { "CARS/CORSA/PARTS_ANIMATIONS.bin", "CARS/CORSA/PARTS_ANIMATIONS.bin", 32608 },
+                        { "CARS/PEUGOT106/GEOMETRY.BIN", "CARS/PEUGOT106/GEOMETRY.BIN", 7456896 },
+                        { "CARS/PEUGOT106/TEXTURES.BIN", "CARS/PEUGOT106/TEXTURES.BIN", 848128 },
+                        { "CARS/PEUGOT106/VINYLS.BIN", "CARS/PEUGOT106/VINYLS.BIN", 14280896 },
+                        { "CARS/PEUGOT106/PARTS_ANIMATIONS.bin", "CARS/PEUGOT106/PARTS_ANIMATIONS.bin", 32704 },
                     },
                 },
             },
@@ -232,7 +226,6 @@ Source s_sources[SourceCount] =
 #endif
 };
 
-#undef Peugeot
 #ifdef DEV_SETTINGS
 #undef Bayview
 const char* const BayviewDescription = "This pack currently has the following cars: Lexus GS300, Honda Civic Si (EG6), "

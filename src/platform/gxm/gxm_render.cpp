@@ -789,8 +789,8 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
         totalFields += uint32_t(std::count_if(p.fields.begin(), p.fields.end(), [](const void* f) { return f; }));
     }
     static const char* const Precisions[] = { "full", "half" };
-    const bool shaderHalf = NFSU_DEV_CHOICE("shader_precision", Precisions, 2, 0) == 1;
-    const bool particleHalf = !shaderHalf && NFSU_DEV_CHOICE("particle_precision", Precisions, 2, 0) == 1;
+    const bool shaderHalf = NFSU_DEV_CHOICE("shader_precision", Precisions, 2, 1) == 1;
+    const bool particleHalf = !shaderHalf && NFSU_DEV_CHOICE("particle_precision", Precisions, 2, 1) == 1;
     uint32_t halfPrograms = 0, halfMissing = 0;
     for (int f = 0; f < render::FpCount; ++f)
     {

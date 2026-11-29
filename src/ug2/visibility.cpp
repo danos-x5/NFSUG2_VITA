@@ -67,13 +67,15 @@ void load(int track)
     s_cx = s_cy = 0x7fffffff;
     s_lastX = s_lastY = NAN;
     const std::string name = "visibility/" + std::to_string(track) + ".vis";
-    std::string path = gameFolder() + "/" + name;
-    FILE* f = fopen(path.c_str(), "rb");
+    std::string path = "app0:" + name;
+    FILE* f = nullptr;
+#ifdef DEV_TOOLS
+    const std::string override = gameFolder() + "/" + name;
+    if ((f = fopen(override.c_str(), "rb")))
+        path = override;
+#endif
     if (!f)
-    {
-        path = "app0:" + name;
         f = fopen(path.c_str(), "rb");
-    }
     if (!f)
         return;
     char magic[4];

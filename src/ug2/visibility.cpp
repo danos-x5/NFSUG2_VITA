@@ -66,8 +66,14 @@ void load(int track)
     s_count = 0;
     s_cx = s_cy = 0x7fffffff;
     s_lastX = s_lastY = NAN;
-    const std::string path = gameFolder() + "/visibility/" + std::to_string(track) + ".vis";
+    const std::string name = "visibility/" + std::to_string(track) + ".vis";
+    std::string path = gameFolder() + "/" + name;
     FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+    {
+        path = "app0:" + name;
+        f = fopen(path.c_str(), "rb");
+    }
     if (!f)
         return;
     char magic[4];

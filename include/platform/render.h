@@ -452,6 +452,9 @@ struct DrawCall
     uint32_t        vertexCount;        // vertices the indices reach (min index 0)
     uint16_t        viewport;           // index into Frame::viewports
     uint8_t         tag;                // drawTag() at the draw: 1 particle batch
+#ifdef DEV_TOOLS
+    uint32_t        object;             // g_drawObject() at the draw
+#endif
 };
 
 // A render target: a target texture (a cube face) or the back buffer (null), and a depth surface or none.
@@ -503,6 +506,8 @@ extern uint8_t (*g_drawTag)();
 #ifdef DEV_TOOLS
 // debug_occlusion_frames: label of the next frame the renderer measures; -1 none.
 extern std::atomic<int> g_occlusionRequest;
+// Game hook: the scenery instance of the draw being recorded; null: 0.
+extern uint32_t (*g_drawObject)();
 #endif
 
 // What optimised_particles switches.

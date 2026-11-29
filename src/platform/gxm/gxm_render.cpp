@@ -2242,7 +2242,7 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
     snprintf(path, sizeof(path), "ux0:data/NeedForSpeedUnderground2/occlusion_%d.csv", label);
     FILE* f = fopen(path, "w");
     if (f)
-        fprintf(f, "scene,draw,width,height,vp,fp,alpha_test,prims,on_screen,samples,texture0\n");
+        fprintf(f, "scene,draw,width,height,vp,fp,alpha_test,prims,on_screen,samples,texture0,object\n");
     struct Sum
     {
         uint32_t draws = 0, prims = 0, hiddenDraws = 0, hiddenPrims = 0, offDraws = 0, offPrims = 0;
@@ -2269,11 +2269,11 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
         s.offDraws += onScreen == 0;
         s.offPrims += onScreen == 0 ? n : 0;
         if (f)
-            fprintf(f, "%u,%u,%u,%u,%s,%u,%u,%u,%u,%u,%p\n", unsigned(o.scene), unsigned(o.draw),
+            fprintf(f, "%u,%u,%u,%u,%s,%u,%u,%u,%u,%u,%p,%08x\n", unsigned(o.scene), unsigned(o.draw),
                     unsigned(frame.scenes[o.scene].width), unsigned(frame.scenes[o.scene].height),
                     render::vertexProgram(render::VertexProgram(d.state.vertexProgram)).name,
                     unsigned(d.state.fragmentProgram), unsigned(d.state.alphaTest), unsigned(n), unsigned(onScreen), unsigned(samples),
-                    static_cast<const void*>(d.state.textures[0]));
+                    static_cast<const void*>(d.state.textures[0]), unsigned(d.object));
     }
     if (f)
         fclose(f);

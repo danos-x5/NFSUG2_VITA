@@ -8,6 +8,7 @@ namespace pf { namespace render {
 
 #ifdef DEV_TOOLS
 std::atomic<int> g_occlusionRequest{-1};
+uint32_t (*g_drawObject)() = nullptr;
 #endif
 
 

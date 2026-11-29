@@ -910,6 +910,9 @@ __attribute__((always_inline)) inline HRESULT Device::draw(
     d.vertexCount = count;
     d.viewport = viewport;
     d.tag = tag;
+#ifdef DEV_TOOLS
+    d.object = render::g_drawObject ? render::g_drawObject() : 0;
+#endif
     r.draw = slot;
     r.primitive = primitive(type);
     r.layout = layout;

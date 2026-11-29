@@ -31,8 +31,22 @@
     X(worldreflect_fog_f) X(worldreflect_fog_f_atest) X(worldheadlight_fog_f) X(worldheadlight_fog_f_atest) \
     X(worldheadlightreflect_fog_f) X(worldheadlightreflect_fog_f_atest) \
     NFSU_SCREEN_SHADERS(X, overbright_f) NFSU_SCREEN_SHADERS(X, screengain_f) NFSU_SCREEN_SHADERS(X, screentint_f) \
-    NFSU_SCREEN_SHADERS(X, screenramp_f) NFSU_SCREEN_SHADERS(X, raindrop_f)
+    NFSU_SCREEN_SHADERS(X, screenramp_f) NFSU_SCREEN_SHADERS(X, raindrop_f) NFSU_HALF_SHADERS(X)
 #define NFSU_SCREEN_SHADERS(X, name) X(name) X(name##_atest) X(name##_bfcolor) X(name##_bfalpha) X(name##_bfscale)
+// The _half fragment programs (shader_precision=half; cmake/shaders.cmake nfsu_add_fragment).
+#define NFSU_HALF_SHADERS(X) \
+    X(ff_color_f_half) X(ff_color_f_atest_half) X(ff_tex_f_half) X(ff_tex_f_atest_half) X(ff_proj_f_half) \
+    X(ff_proj_f_atest_half) X(world_f_half) X(world_f_atest_half) X(world_proj_f_half) X(world_proj_f_atest_half) \
+    X(worldheadlight_f_half) X(worldheadlight_f_atest_half) X(worldreflect_f_half) X(worldreflect_f_atest_half) \
+    X(worldheadlightreflect_f_half) X(worldheadlightreflect_f_atest_half) X(car_f_half) X(car_f_atest_half) \
+    X(skymorph_f_half) X(skymorph_f_atest_half) X(worldbone_f_half) X(worldbone_f_atest_half) \
+    X(worldreflect_fog_f_half) X(worldreflect_fog_f_atest_half) X(worldheadlight_fog_f_half) \
+    X(worldheadlight_fog_f_atest_half) X(worldheadlightreflect_fog_f_half) X(worldheadlightreflect_fog_f_atest_half) \
+    NFSU_FILTER_HALF(X, filter1_f) NFSU_FILTER_HALF(X, filter2_f) NFSU_FILTER_HALF(X, filter3_f) \
+    NFSU_FILTER_HALF(X, filter4_f) NFSU_FILTER_HALF(X, overbright_f) NFSU_FILTER_HALF(X, screengain_f) \
+    NFSU_FILTER_HALF(X, screentint_f) NFSU_FILTER_HALF(X, screenramp_f) NFSU_FILTER_HALF(X, raindrop_f)
+#define NFSU_FILTER_HALF(X, name) \
+    X(name##_half) X(name##_atest_half) X(name##_bfcolor_half) X(name##_bfalpha_half) X(name##_bfscale_half)
 
 // Weak: cmake/shaders.cmake leaves PENDING programs out, and their passes then fall back (render::missing).
 extern "C" {
@@ -101,6 +115,19 @@ void writeSwizzled(const Texture& t, uint32_t face, uint32_t level, const void* 
     uint8_t* base = static_cast<uint8_t*>(t.data) + face * t.faceStride;
     texture::swizzleLevel(d.format, d.width, d.height, level, data, pitch,
                           base + texture::levelOffset(d.format, d.width, d.height, level));
+}
+
+// A linear texture's rows (stride bytes apart) from rows of pitch bytes.
+void writeLinear(const Texture& t, uint32_t face, const void* data, uint32_t pitch)
+{
+    const render::TextureDesc& d = t.desc;
+    uint8_t* base = static_cast<uint8_t*>(t.data) + face * t.faceStride;
+    const uint32_t rowBytes = d.width * texture::unitBytes(d.format);
+    if (pitch == t.stride)
+        memcpy(base, data, size_t(rowBytes) + size_t(t.stride) * (d.height - 1));
+    else
+        for (uint32_t y = 0; y < d.height; ++y)
+            memcpy(base + y * t.stride, static_cast<const uint8_t*>(data) + y * pitch, rowBytes);
 }
 
 // The smallest alpha of a written level of a 2D texture (render::TextureStorage::levelAlpha).
@@ -483,6 +510,163 @@ void GpuHeap::trimEmpty()
     }
 }
 
+#ifdef DEV_TOOLS
+namespace
+{
+
+// gpu_scene_log=on: each scene ends with a vertex and a fragment notification; a watcher thread notes when each is
+// written and logs frames whose GPU work ended over SceneLogSlowMs after the frame before, and per-scene averages.
+const uint32_t SceneLogVertexWords = 64;        // notification words 64.. (TA done) and 192.. (3D done)
+const uint32_t SceneLogFragmentWords = 192;
+const uint32_t SceneLogScenes = 120;
+const uint32_t SceneLogFrames = 8;
+const float SceneLogSlowMs = 40.0f;
+const uint32_t SceneLogAverageFrames = 300;
+
+struct SceneLogScene
+{
+    uint16_t width, height, draws, blended, alphaTested;
+    uint8_t samples;
+    bool display;                               // draws to the display or the offscreen back buffer
+    char program[20];                           // fragment program of the first draw that is not a clear
+};
+
+struct SceneLogFrame
+{
+    uint32_t index, count, submitUs;
+    volatile unsigned int* done[SceneLogScenes];
+    SceneLogScene scenes[SceneLogScenes];
+};
+
+SceneLogFrame s_sceneLog[SceneLogFrames];
+std::atomic<uint32_t> s_sceneLogHead{0}, s_sceneLogTail{0};
+volatile unsigned int* s_sceneNotifications = nullptr;
+Thread* s_sceneLogThread = nullptr;
+
+// Notification values are frame indices, written in order.
+inline bool reached(volatile unsigned int* word, uint32_t index)
+{
+    return int32_t(*word - index) >= 0;
+}
+
+const char* samplesText(uint8_t samples)
+{
+    return samples == 4 ? "/4x" : samples == 2 ? "/2x" : "";
+}
+
+// The next scene of a frame: size, draws (order: their indices) and the first program that is not a clear.
+void noteScene(SceneLogFrame& log, const render::Frame& frame, const uint32_t* order, uint32_t count, uint32_t width,
+               uint32_t height, uint8_t samples, bool display)
+{
+    SceneLogScene& s = log.scenes[log.count];
+    memset(&s, 0, sizeof(s));
+    s.width = uint16_t(width);
+    s.height = uint16_t(height);
+    s.draws = uint16_t(count);
+    s.samples = samples;
+    s.display = display;
+    for (uint32_t n = 0; n < count; ++n)
+    {
+        const render::DrawState& st = frame.draws[order[n]].state;
+        s.blended = uint16_t(s.blended + (st.blendEnable ? 1 : 0));
+        s.alphaTested = uint16_t(s.alphaTested + (st.alphaTest ? 1 : 0));
+        if (!s.program[0] && st.vertexProgram != render::VpClear && st.fragmentProgram < render::FpCount)
+            snprintf(s.program, sizeof(s.program), "%s",
+                     render::fragmentProgram(render::FragmentProgram(st.fragmentProgram)).name);
+    }
+    if (!s.program[0])
+        snprintf(s.program, sizeof(s.program), "clear");
+}
+
+int sceneLogEntry(void*)
+{
+    static uint32_t ta[SceneLogScenes], done[SceneLogScenes];
+    static double sums[SceneLogScenes];
+    uint32_t averaged = 0, previousEnd = 0;
+    char line[2048];
+    for (;;)
+    {
+        const uint32_t tail = s_sceneLogTail.load(std::memory_order_relaxed);
+        if (tail == s_sceneLogHead.load(std::memory_order_acquire))
+        {
+            sceKernelDelayThread(200);
+            continue;
+        }
+        const SceneLogFrame& f = s_sceneLog[tail % SceneLogFrames];
+        memset(ta, 0, sizeof(ta));
+        memset(done, 0, sizeof(done));
+        uint32_t finished = 0, now = f.submitUs;
+        while (finished < f.count && now - f.submitUs < 2000000)
+        {
+            now = perf::now();
+            for (uint32_t k = 0; k < f.count; ++k)
+            {
+                if (!ta[k] && reached(s_sceneNotifications + SceneLogVertexWords + k, f.index))
+                    ta[k] = now;
+                if (!done[k] && reached(f.done[k], f.index))
+                {
+                    done[k] = now;
+                    ++finished;
+                }
+            }
+            sceKernelDelayThread(80);
+        }
+        if (finished == f.count && f.count)
+        {
+            // A scene's 3D work starts after the scene before it and after its own TA work.
+            float ms[SceneLogScenes], total = 0;
+            for (uint32_t k = 0; k < f.count; ++k)
+            {
+                uint32_t start = k ? done[k - 1] : std::max(previousEnd, f.submitUs);
+                if (int32_t(ta[k] - start) > 0)
+                    start = ta[k];
+                ms[k] = int32_t(done[k] - start) > 0 ? float(done[k] - start) / 1000.0f : 0.0f;
+                total += ms[k];
+                sums[k] += ms[k];
+            }
+            const float interval = previousEnd ? float(int32_t(done[f.count - 1] - previousEnd)) / 1000.0f : 0.0f;
+            if (interval > SceneLogSlowMs)
+            {
+                int n = snprintf(line, sizeof(line), "gxm: scene log frame %u: GPU done %.1f ms after the frame before, "
+                                 "3D %.1f ms; scene WxH program draws/blended/alpha-tested 3D ms:", unsigned(f.index),
+                                 double(interval), double(total));
+                for (uint32_t k = 0; k < f.count && n < int(sizeof(line)) - 80; ++k)
+                {
+                    const SceneLogScene& c = f.scenes[k];
+                    n += snprintf(line + n, sizeof(line) - n, " %u %s%ux%u%s %s %u/%u/%u %.2f", unsigned(k),
+                                  c.display ? "d" : "", unsigned(c.width), unsigned(c.height), samplesText(c.samples),
+                                  c.program, unsigned(c.draws), unsigned(c.blended), unsigned(c.alphaTested),
+                                  double(ms[k]));
+                }
+                logInfo("%s", line);
+            }
+            previousEnd = done[f.count - 1];
+            if (++averaged == SceneLogAverageFrames)
+            {
+                int n = snprintf(line, sizeof(line), "gxm: scene log average of %u frames, scene WxH program 3D ms:",
+                                 unsigned(SceneLogAverageFrames));
+                for (uint32_t k = 0; k < f.count && n < int(sizeof(line)) - 60; ++k)
+                    n += snprintf(line + n, sizeof(line) - n, " %u %s%ux%u%s %s %.2f", unsigned(k),
+                                  f.scenes[k].display ? "d" : "", unsigned(f.scenes[k].width),
+                                  unsigned(f.scenes[k].height), samplesText(f.scenes[k].samples), f.scenes[k].program,
+                                  sums[k] / SceneLogAverageFrames);
+                logInfo("%s", line);
+                memset(sums, 0, sizeof(sums));
+                averaged = 0;
+            }
+        }
+        else
+        {
+            previousEnd = 0;
+        }
+        s_sceneLogTail.store(tail + 1, std::memory_order_release);
+    }
+    return 0;
+}
+
+}
+#endif
+
 // ---- Initialisation ------------------------------------------------------------------------------------------------
 
 bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, volatile unsigned int* notifications)
@@ -511,6 +695,21 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
                 unsigned(m_skipVp), unsigned(m_skipFp), unsigned(m_maxDraws));
     logInfo("gxm: alpha-tested draws %s (alpha_draw_order=%s)", m_drawSort ? "after opaque draws" : "in game order",
             m_drawSort ? "sorted" : "game");
+#ifdef DEV_TOOLS
+    m_sceneLog = NFSU_DEV_BOOL("gpu_scene_log", false);
+    if (m_sceneLog)
+    {
+        s_sceneNotifications = notifications;
+        for (uint32_t k = 0; k < SceneLogScenes; ++k)
+            notifications[SceneLogVertexWords + k] = notifications[SceneLogFragmentWords + k] = 0;
+        s_sceneLogThread = new Thread("gxm_scene_log", &sceneLogEntry, nullptr, Thread::PriorityHigh, 32 * 1024,
+                                      cores::mask(cores::Helper));
+        s_sceneLogThread->start();
+        logInfo("gxm: scene log on (gpu_scene_log): frames whose GPU work ends over %.0f ms after the frame before, "
+                "scene by scene, and averages every %u frames; the watcher polls on core %d", double(SceneLogSlowMs),
+                unsigned(SceneLogAverageFrames), cores::core(cores::Helper));
+    }
+#endif
     m_textureHeap = new GpuHeap("gxm_textures", SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW, 16 * 1024 * 1024,
                                 SCE_GXM_MEMORY_ATTRIB_RW);
     m_heapLock = new LwMutex("gxm_texture_heap");
@@ -552,6 +751,10 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
             p.fields.push_back(sceGxmProgramFindParameterByName(p.program, info.fields[i].name));
         p.uniformBytes = uniformBytes(p.program, info.fields, p.fields);
     }
+    static const char* const Precisions[] = { "full", "half" };
+    const bool shaderHalf = NFSU_DEV_CHOICE("shader_precision", Precisions, 2, 0) == 1;
+    const bool particleHalf = !shaderHalf && NFSU_DEV_CHOICE("particle_precision", Precisions, 2, 0) == 1;
+    uint32_t halfPrograms = 0, halfMissing = 0;
     for (int f = 0; f < render::FpCount; ++f)
     {
         const render::FragmentProgramInfo& info = render::fragmentProgram(render::FragmentProgram(f));
@@ -569,7 +772,17 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
                      v == 1 ? "_atest" : render::factorSuffix(render::FactorOutput(v >= 2 ? v - 1 : 0)));
             FragmentProgram& p = m_fragmentPrograms[f][v];
             p.owned = true;
-            p.program = registerProgram(name, &p.id);
+            p.program = nullptr;
+            if (shaderHalf && f != render::FpClear)
+            {
+                char half[72];
+                snprintf(half, sizeof(half), "%s_half", name);
+                p.program = registerProgram(half, &p.id);
+                ++halfPrograms;
+                halfMissing += p.program ? 0 : 1;
+            }
+            if (!p.program)
+                p.program = registerProgram(name, &p.id);
             if (!p.program)
             {
                 if (v != 0 && !render::missing(render::FragmentProgram(f)))
@@ -592,6 +805,33 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
                 p.units[s] = parameter ? sceGxmProgramParameterGetResourceIndex(parameter) : 0;
             }
         }
+    }
+    if (shaderHalf)
+        logInfo("gxm: fragment programs in half precision (shader_precision=half); %u of %u _half programs not "
+                "linked (compile pending): those stay full", unsigned(halfMissing), unsigned(halfPrograms));
+    // The draws keep world_f's uniform offsets and texture unit, so world_f_half must match them.
+    if (particleHalf)
+    {
+        const FragmentProgram& world = m_fragmentPrograms[render::FpWorld][0];
+        const render::FragmentProgramInfo& info = render::fragmentProgram(render::FpWorld);
+        const SceGxmProgram* half = registerProgram("world_f_half", &m_worldHalf);
+        bool same = half && sceGxmProgramGetDefaultUniformBufferSize(half) <= world.uniformBytes;
+        for (uint8_t i = 0; i < info.fieldCount && same; ++i)
+        {
+            const SceGxmProgramParameter* h = sceGxmProgramFindParameterByName(half, info.fields[i].name);
+            same = !h || (world.fields[i] && sceGxmProgramParameterGetResourceIndex(h)
+                                             == sceGxmProgramParameterGetResourceIndex(world.fields[i]));
+        }
+        const SceGxmProgramParameter* sampler = same ? sceGxmProgramFindParameterByName(half, "uTex0") : nullptr;
+        same = same && sampler && sceGxmProgramParameterGetResourceIndex(sampler) == world.units[0];
+        if (half && !same)
+        {
+            sceGxmShaderPatcherUnregisterProgram(m_patcher, m_worldHalf);
+            m_worldHalf = nullptr;
+        }
+        m_particleHalf = same;
+        logInfo("gxm: blended depth-tested world draws in %s precision (particle_precision=half%s)",
+                same ? "half" : "full", !half ? ": world_f_half not linked" : !same ? ": its layout differs" : "");
     }
 
     // 0..65535 for draws without indices.
@@ -661,6 +901,8 @@ void FrameRenderer::shutdown()
         for (int v = 0; v < Variants; ++v)
             if (m_fragmentPrograms[f][v].owned && m_fragmentPrograms[f][v].id)
                 sceGxmShaderPatcherUnregisterProgram(m_patcher, m_fragmentPrograms[f][v].id);
+    if (m_worldHalf)
+        sceGxmShaderPatcherUnregisterProgram(m_patcher, m_worldHalf);
     delete m_textureHeap;
     delete m_bufferHeap;
     delete m_heapLock;
@@ -1035,19 +1277,11 @@ void FrameRenderer::writeTexture(render::TextureStorage* storage, uint32_t face,
         perf::upload(perf::UploadLevels, 1);
         perf::upload(perf::UploadBytes, texture::levelBytes(d.format, d.width, d.height, level));
     }
-    uint8_t* base = static_cast<uint8_t*>(t->data) + face * t->faceStride;
     noteAlpha(*t, level, data, pitch);
     if (t->stride)
-    {
-        const uint32_t rowBytes = d.width * texture::unitBytes(d.format);
-        if (pitch == t->stride)
-            memcpy(base, data, size_t(rowBytes) + size_t(t->stride) * (d.height - 1));
-        else
-            for (uint32_t y = 0; y < d.height; ++y)
-                memcpy(base + y * t->stride, static_cast<const uint8_t*>(data) + y * pitch, rowBytes);
-        return;
-    }
-    writeSwizzled(*t, face, level, data, pitch);
+        writeLinear(*t, face, data, pitch);
+    else
+        writeSwizzled(*t, face, level, data, pitch);
 }
 
 void FrameRenderer::readTexture(const render::TextureStorage* storage, uint32_t face, uint32_t level, void* data,
@@ -1090,11 +1324,6 @@ uint32_t FrameRenderer::writeTextureAsync(render::TextureStorage* storage, uint3
     const render::TextureDesc& d = t->desc;
     if (level >= d.levels || face >= (d.cube ? 6u : 1u))
         return 0;
-    if (t->stride)
-    {
-        writeTexture(storage, face, level, data, pitch);
-        return 0;
-    }
     if (perf::timed())
     {
         perf::upload(perf::UploadLevels, 1);
@@ -1179,7 +1408,10 @@ void FrameRenderer::write(const Upload& u)
     }
     else
     {
-        writeSwizzled(*u.to, u.face, u.level, u.data, u.pitch);
+        if (u.to->stride)
+            writeLinear(*u.to, u.face, u.data, u.pitch);
+        else
+            writeSwizzled(*u.to, u.face, u.level, u.data, u.pitch);
         noteAlpha(*u.to, u.level, u.data, u.pitch);
     }
 }
@@ -1458,21 +1690,29 @@ const FrameRenderer::VertexEntry* FrameRenderer::vertexProgram(uint8_t program, 
     return &entry;
 }
 
-// Fragment program cache key: the programs, the variant, blending, the colour mask and the multisample mode.
+// Fragment program cache key: the programs, the variant, blending, the colour mask, the multisample mode and
+// world_f_half in place of the program.
 static uint64_t fragmentKey(uint8_t vertexProgram, uint8_t fragmentProgram, uint32_t variant, bool blend, uint8_t mask,
-                            uint8_t srcBlend, uint8_t dstBlend, uint8_t blendOp, uint32_t multisample)
+                            uint8_t srcBlend, uint8_t dstBlend, uint8_t blendOp, uint32_t multisample, bool half)
 {
     return uint64_t(vertexProgram) | uint64_t(fragmentProgram) << 8 | uint64_t(variant) << 16 | uint64_t(blend) << 19
          | uint64_t(mask) << 20
          | (blend ? uint64_t(srcBlend) << 24 | uint64_t(dstBlend) << 32 | uint64_t(blendOp & 7) << 40 : 0)
-         | uint64_t(multisample & 3) << 43;
+         | uint64_t(multisample & 3) << 43 | uint64_t(half) << 45;
+}
+
+// particle_precision=half: a depth-tested plain world_f draw blended SRCALPHA/INVSRCALPHA or BOTHSRCALPHA.
+bool FrameRenderer::halfPrecision(const render::DrawState& state) const
+{
+    return m_particleHalf && state.blendEnable && state.depthEnable && state.fragmentProgram == render::FpWorld
+        && variant(state) == 0 && ((state.srcBlend == 5 && state.dstBlend == 6) || state.srcBlend == 12);
 }
 
 const FrameRenderer::FragmentEntry* FrameRenderer::fragmentProgram(const render::DrawState& state, bool msaa)
 {
     const uint64_t key = fragmentKey(state.vertexProgram, state.fragmentProgram, variant(state),
                                      state.blendEnable != 0, state.colorMask, state.srcBlend, state.dstBlend,
-                                     state.blendOp, msaa ? uint32_t(m_msaa) : 0);
+                                     state.blendOp, msaa ? uint32_t(m_msaa) : 0, halfPrecision(state));
     auto it = m_fragmentCache.find(key);
     if (it != m_fragmentCache.end())
         return &it->second;
@@ -1489,6 +1729,7 @@ const FrameRenderer::FragmentEntry* FrameRenderer::createFragment(uint64_t key)
     const uint8_t mask = blend ? uint8_t(key >> 20) & 0xf : uint8_t(key >> 20);
     const uint8_t srcBlend = uint8_t(key >> 24), dstBlend = uint8_t(key >> 32), op = uint8_t(key >> 40) & 7;
     const SceGxmMultisampleMode multisample = SceGxmMultisampleMode((key >> 43) & 3);
+    const bool half = (key >> 45) & 1;
     const FragmentProgram& p = m_fragmentPrograms[fragmentProgram < render::FpCount ? fragmentProgram : 0][v];
     SceGxmBlendInfo info;
     memset(&info, 0, sizeof(info));
@@ -1515,8 +1756,9 @@ const FrameRenderer::FragmentEntry* FrameRenderer::createFragment(uint64_t key)
     SceGxmFragmentProgram* result = nullptr;
     const bool timed = perf::hitch() && !m_loadingPrograms;
     const uint32_t start = timed ? perf::now() : 0;
-    const int error = sceGxmShaderPatcherCreateFragmentProgram(m_patcher, p.id, SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4,
-                                                               multisample, plain ? nullptr : &info, vertex, &result);
+    const int error = sceGxmShaderPatcherCreateFragmentProgram(m_patcher, half ? m_worldHalf : p.id,
+                                                               SCE_GXM_OUTPUT_REGISTER_FORMAT_UCHAR4, multisample,
+                                                               plain ? nullptr : &info, vertex, &result);
     if (timed)
     {
         perf::renderPart(perf::RenderProgramCreates, 1);
@@ -1598,13 +1840,15 @@ uint32_t FrameRenderer::loadPrograms(const char* path)
         const uint32_t v = uint32_t(key >> 16) & 7;
         const bool blend = (key >> 19) & 1;
         const uint8_t mask = blend ? uint8_t(key >> 20) & 0xf : uint8_t(key >> 20);
-        // Multisampled entries of the 2x and 4x modes too: the mode can change at run time.
+        // Multisampled entries of the 2x and 4x modes too: the mode can change at run time. world_f_half entries
+        // only with particle_precision=half.
         const uint32_t multisample = uint32_t(key >> 43) & 3;
+        const bool half = (key >> 45) & 1;
         if (vertex >= render::VpCount || fragment >= render::FpCount || v >= Variants
             || render::missing(render::VertexProgram(vertex)) || render::missing(render::FragmentProgram(fragment))
-            || multisample > uint32_t(SCE_GXM_MULTISAMPLE_4X)
+            || multisample > uint32_t(SCE_GXM_MULTISAMPLE_4X) || (half && !m_particleHalf)
             || fragmentKey(vertex, fragment, v, blend, mask, uint8_t(key >> 24), uint8_t(key >> 32),
-                           uint8_t(key >> 40), multisample) != key
+                           uint8_t(key >> 40), multisample, half) != key
             || m_fragmentCache.find(key) != m_fragmentCache.end())
             continue;
         createFragment(key);
@@ -1687,6 +1931,8 @@ void FrameRenderer::preparePrograms(const render::Frame& frame)
     bool previousMsaa = false;
     for (uint32_t i = 0; i < frame.drawCount; ++i)
     {
+        if (i + 4 < frame.drawCount)
+            prefetchDraw(&frame.draws[i + 4]);
         const render::DrawState& s = frame.draws[i].state;
         const bool drawMsaa = msaa && m_drawMsaa[i];
         if (!frame.draws[i].count)
@@ -1701,7 +1947,8 @@ void FrameRenderer::preparePrograms(const render::Frame& frame)
             || s.alphaTest != previous->alphaTest || s.factorOutput != previous->factorOutput
             || s.blendEnable != previous->blendEnable || s.srcBlend != previous->srcBlend
             || s.dstBlend != previous->dstBlend || s.colorMask != previous->colorMask
-            || s.blendOp != previous->blendOp || drawMsaa != previousMsaa)
+            || s.blendOp != previous->blendOp || drawMsaa != previousMsaa
+            || (m_particleHalf && s.depthEnable != previous->depthEnable))
             last.fragment = fragmentProgram(s, drawMsaa);
         m_programs[i] = last;
         previous = &s;
@@ -2127,28 +2374,6 @@ void FrameRenderer::planMsaa(const render::Frame& frame)
 namespace
 {
 
-enum SortClass
-{
-    SortFixed,          // stays in place; no draw moves across it
-    SortOpaque,
-    SortDiscard
-};
-
-SortClass sortClass(const render::DrawCall& d, const render::TextureStorage* target)
-{
-    if (!d.count)
-        return SortOpaque;
-    const render::DrawState& s = d.state;
-    // D3DCMP_LESS 2, D3DCMP_LESSEQUAL 4.
-    if (s.vertexProgram == render::VpClear || s.blendEnable || s.colorMask != 0xf || !s.depthEnable || !s.depthWrite
-        || (s.depthFunc != 2 && s.depthFunc != 4))
-        return SortFixed;
-    for (const render::TextureStorage* t : s.textures)
-        if (t && t == target)
-            return SortFixed;
-    return s.alphaTest ? SortDiscard : SortOpaque;
-}
-
 // Hidden-surface pass of a draw: 2 alpha-tested, 1 blended, 0 opaque.
 uint32_t hsrPass(const render::DrawState& s)
 {
@@ -2167,10 +2392,6 @@ uint32_t flushTransitions(const render::Frame& frame, const uint32_t* order, uin
     return transitions;
 }
 
-uint64_t geometryBit(const void* vertices)
-{
-    return uint64_t(1) << ((uintptr_t(vertices) >> 4) & 63);
-}
 
 }
 
@@ -2183,49 +2404,7 @@ void FrameRenderer::sortScene(const render::Frame& frame, uint32_t scene)
     const bool timed = perf::enabled();
     const uint32_t before = timed ? flushTransitions(frame, order, p.orderCount) : 0;
     if (m_drawSort && p.depthUsed)
-    {
-        const render::TextureStorage* target = frame.scenes[scene].target.color;
-        m_held.clear();
-        uint64_t held = 0;
-        uint32_t out = 0;
-        for (uint32_t n = 0; n < p.orderCount; ++n)
-        {
-            const uint32_t index = order[n];
-            const render::DrawCall& d = frame.draws[index];
-            const SortClass c = sortClass(d, target);
-            if (c == SortDiscard)
-            {
-                m_held.push_back(index);
-                held |= geometryBit(d.vertices);
-                continue;
-            }
-            bool release = c == SortFixed;
-            // The same geometry drawn again stays after its alpha-tested draw.
-            if (!release && (held & geometryBit(d.vertices)))
-            {
-                for (uint32_t h : m_held)
-                {
-                    const render::DrawCall& e = frame.draws[h];
-                    if (e.vertices == d.vertices && e.indices == d.indices && e.count == d.count)
-                    {
-                        release = true;
-                        break;
-                    }
-                }
-            }
-            if (release)
-            {
-                for (uint32_t h : m_held)
-                    order[out++] = h;
-                m_held.clear();
-                held = 0;
-            }
-            order[out++] = index;
-        }
-        for (uint32_t h : m_held)
-            order[out++] = h;
-        m_held.clear();
-    }
+        sortDraws(frame.draws, order, p.orderCount, frame.scenes[scene].target.color, m_held);
     if (!timed)
         return;
     const uint32_t after = flushTransitions(frame, order, p.orderCount);
@@ -2422,6 +2601,18 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
     uint32_t sceneKinds[16][3], sceneKindCount = 0;
     if (sceneFinish)
         sceGxmFinish(m_context);
+#ifdef DEV_TOOLS
+    SceneLogFrame* log = nullptr;
+    if (m_sceneLog && !m_checkPass
+        && s_sceneLogHead.load(std::memory_order_relaxed) - s_sceneLogTail.load(std::memory_order_acquire)
+               < SceneLogFrames)
+    {
+        log = &s_sceneLog[s_sceneLogHead.load(std::memory_order_relaxed) % SceneLogFrames];
+        log->index = frame.index;
+        log->count = 0;
+        log->submitUs = perf::now();
+    }
+#endif
 
     for (uint32_t i = 0; i < sceneCount; ++i)
     {
@@ -2459,13 +2650,18 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
             beginUs += perf::now() - beginStart;
         bool recorded = lists && p.jobCount;
         for (uint32_t j = 0; j < p.jobCount && recorded; ++j)
-            recorded = m_jobs[p.firstJob + j].ok;
+        {
+            const Job& job = m_jobs[p.firstJob + j];
+            recorded = job.ok[job.used.load(std::memory_order_acquire)];
+        }
         stall::mark(stall::g_gxm.render, recorded ? "execute_lists" : "draw");
         if (recorded)
         {
             for (uint32_t j = 0; j < p.jobCount; ++j)
             {
-                const int error = sceGxmExecuteCommandList(m_context, &m_jobs[p.firstJob + j].list);
+                Job& job = m_jobs[p.firstJob + j];
+                const int error = sceGxmExecuteCommandList(m_context,
+                                                           &job.lists[job.used.load(std::memory_order_relaxed)]);
                 if (error < 0)
                     logError("gxm: sceGxmExecuteCommandList failed: 0x%08x", error);
             }
@@ -2482,7 +2678,23 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
         const bool last = i + 1 == sceneCount;
         stall::mark(stall::g_gxm.render, "end_scene");
         const uint32_t endStart = limited ? perf::now() : 0;
-        sceGxmEndScene(m_context, nullptr, last && lastWritesDone && !m_checkPass ? &slot.done : nullptr);
+        const SceGxmNotification* vertexDone = nullptr;
+        const SceGxmNotification* fragmentDone = last && lastWritesDone && !m_checkPass ? &slot.done : nullptr;
+#ifdef DEV_TOOLS
+        SceGxmNotification ta, done;
+        if (log && log->count < SceneLogScenes)
+        {
+            noteScene(*log, frame, m_order.data() + p.firstOrder, p.orderCount, p.width, p.height,
+                      uint8_t(p.msaa ? m_msaaSamples : 1), !scene.target.color);
+            ta = SceGxmNotification{ s_sceneNotifications + SceneLogVertexWords + log->count, frame.index };
+            done = SceGxmNotification{ s_sceneNotifications + SceneLogFragmentWords + log->count, frame.index };
+            vertexDone = &ta;
+            if (!fragmentDone)
+                fragmentDone = &done;
+            log->done[log->count++] = fragmentDone->address;
+        }
+#endif
+        sceGxmEndScene(m_context, vertexDone, fragmentDone);
         if (limited)
         {
             const uint32_t now = perf::now();
@@ -2503,6 +2715,10 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
         }
     }
     stall::mark(stall::g_gxm.render, "scenes_done");
+#ifdef DEV_TOOLS
+    if (log)
+        s_sceneLogHead.fetch_add(1, std::memory_order_release);
+#endif
     // Unbinds the precomputed states.
     sceGxmSetPrecomputedVertexState(m_context, nullptr);
     sceGxmSetPrecomputedFragmentState(m_context, nullptr);
@@ -2677,8 +2893,9 @@ void FrameRenderer::initLists()
         return;
     }
     m_jobLock = new Mutex("gxm_jobs", false);
-    m_jobsDone = new CondVar("gxm_jobs_done", *m_jobLock);
+    m_recordersDone = new CondVar("gxm_recorders_done", *m_jobLock);
     m_wake = new Semaphore("gxm_wake", 0);
+    m_jobs.reset(new Job[MaxJobs]);
     static const char* const names[] = { "gxm_list_core3", "gxm_list_core2" };
     for (size_t i = 1; i < m_workers.size(); ++i)
     {
@@ -2698,10 +2915,7 @@ void FrameRenderer::shutdownLists()
 {
     if (m_jobLock)
     {
-        {
-            LockGuard guard(*m_jobLock);
-            m_stop = true;
-        }
+        m_stop.store(true);
         m_wake->post(int(m_workers.size()));
     }
     for (Worker* w : m_workers)
@@ -2717,10 +2931,11 @@ void FrameRenderer::shutdownLists()
         delete w;
     }
     m_workers.clear();
-    delete m_jobsDone;
+    m_jobs.reset();
+    delete m_recordersDone;
     delete m_jobLock;
     delete m_wake;
-    m_jobsDone = nullptr;
+    m_recordersDone = nullptr;
     m_jobLock = nullptr;
     m_wake = nullptr;
 }
@@ -2736,11 +2951,8 @@ int FrameRenderer::workerEntry(void* worker)
     {
         stall::recorder(w.index, "wake_wait");
         r.m_wake->wait();
-        {
-            LockGuard guard(*r.m_jobLock);
-            if (r.m_stop)
-                break;
-        }
+        if (r.m_stop.load())
+            break;
         r.runJobs(w);
     }
     return 0;
@@ -2758,116 +2970,99 @@ void FrameRenderer::beginWorkerFrame(Worker& w, const render::Frame& frame)
     w.recorder.words.reset();
 }
 
-// Claims jobs until none is left. A worker woken late finds the current frame's jobs, or none.
+// Claims jobs until none is left. A worker woken late finds the current frame's jobs, or none. The helper threads
+// count in m_recording from before their first claim until they leave.
 void FrameRenderer::runJobs(Worker& w)
 {
-    while (true)
+    const bool counted = w.thread != nullptr;
+    if (counted)
+        m_recording.fetch_add(1);
+    stall::recorder(w.index, "claim");
+    uint32_t claim = m_claim.load(std::memory_order_acquire);
+    while (!m_stop.load(std::memory_order_relaxed))
     {
-        const render::Frame* frame;
-        uint32_t index, generation;
-        Job job;
-        stall::recorder(w.index, "claim");
-        {
-            LockGuard guard(*m_jobLock);
-            if (m_stop || m_nextJob >= m_jobs.size())
-                return;
-            index = m_nextJob++;
-            stall::recorderJob(w.index, index);
-            frame = m_jobFrame;
-            generation = m_jobGeneration;
-            m_jobs[index].state = JobClaimed;
-            m_jobs[index].worker = w.index;
-            job = m_jobs[index];
-            w.abandon.store(false, std::memory_order_relaxed);
-            ++m_recording;
-        }
+        const uint32_t index = claim & ClaimIndexMask;
+        if (index >= ((claim >> ClaimCountShift) & ClaimIndexMask))
+            break;
+        if (!m_claim.compare_exchange_weak(claim, claim + 1, std::memory_order_acquire, std::memory_order_acquire))
+            continue;
+        stall::recorderJob(w.index, index);
         stall::recorder(w.index, "record");
-        beginWorkerFrame(w, *frame);
+        const render::Frame& frame = *m_jobFrame;
+        Job& job = m_jobs[index];
+        beginWorkerFrame(w, frame);
         SceGxmCommandList list;
         const uint32_t jobStart = w.index && limiter::on() ? perf::now() : 0;
-        const bool ok = recordJob(w, *frame, job, &list);
+        const bool ok = recordJob(w, frame, job, &list);
         if (w.index && limiter::on())
             limiter::add(limiter::WorkerJobs, perf::now() - jobStart);
         stall::recorder(w.index, "finish");
-        finishJob(w, generation, index, ok, list);
+        finishJob(job, 0, ok, list);
+        stall::recorder(w.index, "claim");
+        claim = m_claim.load(std::memory_order_acquire);
     }
+    if (counted)
+        leaveRecording();
 }
 
-void FrameRenderer::finishJob(Worker& w, uint32_t generation, uint32_t index, bool ok, const SceGxmCommandList& list)
+bool FrameRenderer::finishJob(Job& job, uint32_t recording, bool ok, const SceGxmCommandList& list)
 {
-    LockGuard guard(*m_jobLock);
-    --m_recording;
-    const bool stolen = m_stealing == index;
-    if (w.index == 0 && stolen)
-        m_stealing = NoJob;
-    if (generation == m_jobGeneration && m_jobs[index].state != JobDone)
-    {
-        Job& job = m_jobs[index];
-        job.ok = ok;
-        job.list = list;
-        job.state = JobDone;
-        // The other recorder of the job stops: the claiming worker, or the render thread stealing it.
-        if (stolen)
-            m_workers[w.index == 0 ? job.worker : 0]->abandon.store(true, std::memory_order_relaxed);
-        ++m_doneJobs;
-        stall::set(stall::g_gxm.jobsDone, m_doneJobs);
-    }
-    m_jobsDone->broadcast();
+    job.lists[recording] = list;
+    job.ok[recording] = ok;
+    int8_t none = -1;
+    if (!job.used.compare_exchange_strong(none, int8_t(recording), std::memory_order_acq_rel,
+                                          std::memory_order_relaxed))
+        return false;
+    job.abandon.store(true, std::memory_order_relaxed);
+    stall::g_gxm.jobsDone.fetch_add(1, std::memory_order_relaxed);
+    return true;
 }
 
 void FrameRenderer::stealJobs(const render::Frame& frame)
 {
     Worker& self = *m_workers[0];
     const bool timed = perf::hitch();
-    while (true)
+    for (uint32_t i = 0; i < m_jobCount; ++i)
     {
-        uint32_t index = NoJob, generation;
-        Job job;
-        stall::recorder(0, "steal");
-        {
-            LockGuard guard(*m_jobLock);
-            if (m_doneJobs >= m_jobs.size())
-                return;
-            for (uint32_t i = 0; i < m_jobs.size() && index == NoJob; ++i)
-            {
-                if (m_jobs[i].state == JobClaimed && m_jobs[i].worker != 0)
-                    index = i;
-            }
-            if (index == NoJob)
-            {
-                stall::recorder(0, "steal_wait");
-                m_jobsDone->wait();
-                continue;
-            }
-            m_stealing = index;
-            stall::recorderJob(0, index);
-            generation = m_jobGeneration;
-            job = m_jobs[index];
-            self.abandon.store(false, std::memory_order_relaxed);
-            ++m_recording;
-        }
+        Job& job = m_jobs[i];
+        if (job.used.load(std::memory_order_acquire) >= 0)
+            continue;
+        stall::recorderJob(0, i);
         stall::recorder(0, "steal_record");
         beginWorkerFrame(self, frame);
         SceGxmCommandList list;
         const bool ok = recordJob(self, frame, job, &list);
         stall::recorder(0, "finish");
+        const bool won = finishJob(job, 1, ok, list);
         if (timed)
         {
             perf::renderPart(perf::RenderListSteals, 1);
-            if (!self.abandon.load(std::memory_order_relaxed))
+            if (won)
                 perf::renderPart(perf::RenderListStealsWon, 1);
         }
-        finishJob(self, generation, index, ok, list);
+    }
+}
+
+void FrameRenderer::leaveRecording()
+{
+    if (m_recording.fetch_sub(1) == 1 && m_recorderWaiters.load() != 0)
+    {
+        LockGuard guard(*m_jobLock);
+        m_recordersDone->broadcast();
     }
 }
 
 void FrameRenderer::waitRecorders()
 {
-    if (!m_jobLock)
+    if (!m_jobLock || m_recording.load() == 0)
         return;
-    LockGuard guard(*m_jobLock);
-    while (m_recording)
-        m_jobsDone->wait();
+    m_recorderWaiters.fetch_add(1);
+    {
+        LockGuard guard(*m_jobLock);
+        while (m_recording.load() != 0)
+            m_recordersDone->wait();
+    }
+    m_recorderWaiters.fetch_sub(1);
 }
 
 bool FrameRenderer::recordJob(Worker& w, const render::Frame& frame, const Job& job, SceGxmCommandList* list)
@@ -2894,8 +3089,10 @@ bool FrameRenderer::recordJob(Worker& w, const render::Frame& frame, const Job& 
     for (uint32_t n = job.begin; n < job.end; ++n)
     {
         // Every 8 draws: another recorder finished the job, this list is not used.
-        if (((n - job.begin) & 7) == 7 && w.abandon.load(std::memory_order_relaxed))
+        if (((n - job.begin) & 7) == 7 && job.abandon.load(std::memory_order_relaxed))
             break;
+        if (n + 2 < job.end)
+            prefetchDraw(&frame.draws[m_order[n + 2]]);
         draw(w.recorder, frame, m_order[n]);
     }
     error = sceGxmEndCommandList(context, list);
@@ -2908,37 +3105,49 @@ bool FrameRenderer::recordJob(Worker& w, const render::Frame& frame, const Job& 
 }
 
 // Splits the frame's scenes into jobs and records them on the workers and this thread; false: draw immediately.
+// The jobs are rewritten while none is claimable: every job of the last call was claimed, and waitRecorders let the
+// helpers that recorded them leave.
 bool FrameRenderer::recordLists(const render::Frame& frame)
 {
     if (m_workers.empty() || m_order.size() < ListMinimumDraws)
         return false;
     const uint32_t threads = uint32_t(m_workers.size());
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < frame.sceneCount; ++i)
     {
-        LockGuard guard(*m_jobLock);
-        m_jobs.clear();
-        for (uint32_t i = 0; i < frame.sceneCount; ++i)
+        ScenePlan& p = m_plan[i];
+        p.firstJob = count;
+        if (p.skipped || !p.orderCount)
+            continue;
+        // About two ranges per thread.
+        const uint32_t size = std::max(JobMinimumDraws, (p.orderCount + 2 * threads - 1) / (2 * threads));
+        for (uint32_t begin = 0; begin < p.orderCount; begin += size)
         {
-            ScenePlan& p = m_plan[i];
-            p.firstJob = uint32_t(m_jobs.size());
-            if (p.skipped || !p.orderCount)
-                continue;
-            // About two ranges per thread.
-            const uint32_t size = std::max(JobMinimumDraws, (p.orderCount + 2 * threads - 1) / (2 * threads));
-            for (uint32_t begin = 0; begin < p.orderCount; begin += size)
+            if (count == MaxJobs)
             {
-                const uint32_t end = std::min(p.orderCount, begin + size);
-                m_jobs.push_back(Job{ i, p.firstOrder + begin, p.firstOrder + end, false, {}, JobFree, 0 });
+                static bool s_logged = false;
+                if (!s_logged)
+                    logInfo("gxm: more than %u command list jobs in a frame: drawn immediately", unsigned(MaxJobs));
+                s_logged = true;
+                return false;
             }
-            p.jobCount = uint32_t(m_jobs.size()) - p.firstJob;
+            Job& job = m_jobs[count++];
+            job.scene = i;
+            job.begin = p.firstOrder + begin;
+            job.end = p.firstOrder + std::min(p.orderCount, begin + size);
+            job.ok[0] = job.ok[1] = false;
+            job.used.store(-1, std::memory_order_relaxed);
+            job.abandon.store(false, std::memory_order_relaxed);
         }
-        m_jobFrame = &frame;
-        m_nextJob = 0;
-        m_doneJobs = 0;
-        ++m_jobGeneration;
-        stall::set(stall::g_gxm.jobs, uint32_t(m_jobs.size()));
-        stall::set(stall::g_gxm.jobsDone, 0);
-        stall::set(stall::g_gxm.jobGeneration, m_jobGeneration);
+        p.jobCount = count - p.firstJob;
     }
+    m_jobCount = count;
+    m_jobFrame = &frame;
+    ++m_jobGeneration;
+    stall::set(stall::g_gxm.jobs, count);
+    stall::set(stall::g_gxm.jobsDone, 0);
+    stall::set(stall::g_gxm.jobGeneration, m_jobGeneration);
+    m_claim.store((m_jobGeneration << ClaimGenerationShift) | (count << ClaimCountShift));
     if (threads > 1)
         m_wake->post(int(threads - 1));
     runJobs(*m_workers[0]);

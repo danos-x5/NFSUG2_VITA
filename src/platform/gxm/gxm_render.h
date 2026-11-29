@@ -4,6 +4,7 @@
 // Direct3D frames on SceGxm (platform/render.h): GPU memory, resources, frame slots (game thread) and the
 // drawing of a frame's scenes (render thread). Used by gxm_device.cpp.
 
+#include "draw_sort.h"
 #include <platform/gxm.h>
 #include <platform/switches.h>
 #include <platform/render.h>
@@ -13,6 +14,7 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <unordered_map>
 #include <vector>
 
@@ -337,26 +339,24 @@ private:
         uint32_t                frame = 0;      // frame its pools were begun for
         Thread*                 thread = nullptr;
         uint8_t                 index = 0;      // in m_workers
-        std::atomic<bool>       abandon{false}; // the job it records was finished by another recorder: stop
     };
-    enum JobState : uint8_t
-    {
-        JobFree,
-        JobClaimed,     // a worker records it
-        JobDone
-    };
-    // A range of a scene's draws recorded into one command list.
+    // A range of a scene's draws recorded into one command list, by the worker that claims it and perhaps by the
+    // render thread too (recordings 0 and 1); the first recording finished is used.
     struct Job
     {
         uint32_t                scene, begin, end;  // m_order range
-        bool                    ok;
-        SceGxmCommandList       list;
-        JobState                state;
-        uint8_t                 worker;             // the claiming worker
+        SceGxmCommandList       lists[2];
+        bool                    ok[2];
+        std::atomic<int8_t>     used{-1};           // the recording used, -1 while none is finished
+        std::atomic<bool>       abandon{false};     // a recording is finished: the other one stops
     };
+    // m_claim: the next job to claim (bits 0-9), the job count (10-19) and the recordLists call (20-31).
     enum : uint32_t
     {
-        NoJob = 0xffffffffu
+        MaxJobs = 511,
+        ClaimCountShift = 10,
+        ClaimGenerationShift = 20,
+        ClaimIndexMask = (1u << ClaimCountShift) - 1
     };
 
     // A queued write (from null) or copy.
@@ -393,6 +393,8 @@ private:
     bool waitForPending();
     const VertexEntry* vertexProgram(uint8_t program, uint8_t layout);
     const FragmentEntry* fragmentProgram(const render::DrawState& state, bool msaa);
+    // The draw runs world_f_half (particle_precision=half).
+    bool halfPrecision(const render::DrawState& state) const;
     // Creates the fragment program of a cache key (fragmentKey) and adds it to the cache.
     const FragmentEntry* createFragment(uint64_t key);
     SceGxmRenderTarget* renderTarget(uint32_t width, uint32_t height, bool msaa);
@@ -418,14 +420,16 @@ private:
     static void* fragmentMemory(void* worker, SceSize requested, SceSize* size);
     bool recordLists(const render::Frame& frame);
     void runJobs(Worker& worker);
-    // Records a job into list; stops early (the list is not used) when the worker's abandon flag is set.
+    // Records a job into list; stops early (the list is not used) when the job's abandon flag is set.
     bool recordJob(Worker& worker, const render::Frame& frame, const Job& job, SceGxmCommandList* list);
     void beginWorkerFrame(Worker& worker, const render::Frame& frame);
-    // A recorder ended job index of generation: the first to end it gives the job its list.
-    void finishJob(Worker& worker, uint32_t generation, uint32_t index, bool ok, const SceGxmCommandList& list);
-    // Render thread: records claimed jobs the workers have not finished, until every job is done.
+    // A recorder ended its recording of a job; true when it is the one used.
+    static bool finishJob(Job& job, uint32_t recording, bool ok, const SceGxmCommandList& list);
+    // Render thread: records the jobs the workers have not finished, until every job is done.
     void stealJobs(const render::Frame& frame);
-    // Waits until no recorder reads a frame's draws any more.
+    // A helper thread leaves runJobs; wakes waitRecorders when it was the last.
+    void leaveRecording();
+    // Waits until no helper thread reads a frame's draws any more.
     void waitRecorders();
 
     SceGxmContext*          m_context = nullptr;
@@ -459,6 +463,8 @@ private:
 
     VertexProgram           m_vertexPrograms[render::VpCount];
     FragmentProgram         m_fragmentPrograms[render::FpCount][Variants];
+    SceGxmShaderPatcherId   m_worldHalf = nullptr;      // world_f_half for particle_precision=half
+    bool                    m_particleHalf = false;
     std::unordered_map<uint32_t, VertexEntry>              m_vertexCache;
     std::unordered_map<uint64_t, FragmentEntry>            m_fragmentCache;
     bool                    m_loadingPrograms = false;  // loadPrograms runs: creations are not render thread work
@@ -473,10 +479,13 @@ private:
     std::vector<uint32_t>       m_order;                // draw indices of the scenes, carried clears first
     NFSU_DEV_FIELD(bool, m_drawSort, true);             // setting alpha_draw_order
     bool                        m_checkPass = false;
+#ifdef DEV_TOOLS
+    bool                        m_sceneLog = false;     // setting gpu_scene_log
+#endif
     NFSU_DEV_FIELD(uint32_t, m_skipVp, 0);              // debug_skip_vp: program bit mask not drawn
     NFSU_DEV_FIELD(uint32_t, m_skipFp, 0);              // debug_skip_fp
     NFSU_DEV_FIELD(uint32_t, m_maxDraws, 0);            // debug_max_draws: draws kept per frame, 0 all
-    std::vector<uint32_t>       m_held;                 // sortScene: alpha-tested draws not placed yet
+    std::vector<HeldDraw>       m_held;                 // sortScene
     SortStats                   m_sortStats;
     NFSU_DEV_FIELD(float, m_sceneScale, 1.0f);          // debug_scene_scale: every scene's viewport scale
     uint32_t                    m_sceneSignature = 0, m_sceneLogs = 0, m_sceneLogFrame = 0;
@@ -492,15 +501,16 @@ private:
     // Command lists. m_workers[0] is the render thread's own deferred context.
     std::vector<Worker*>        m_workers;
     Mutex*                      m_jobLock = nullptr;
-    CondVar*                    m_jobsDone = nullptr;
+    CondVar*                    m_recordersDone = nullptr;    // waitRecorders sleeps on it with m_jobLock
     Semaphore*                  m_wake = nullptr;
-    std::vector<Job>            m_jobs;                 // guarded by m_jobLock while workers run
+    std::unique_ptr<Job[]>      m_jobs;                 // MaxJobs; written by the render thread while none is claimable
+    uint32_t                    m_jobCount = 0;
     const render::Frame*        m_jobFrame = nullptr;
-    uint32_t                    m_nextJob = 0, m_doneJobs = 0;
+    std::atomic<uint32_t>       m_claim{0};
     uint32_t                    m_jobGeneration = 0;    // counts recordLists calls
-    uint32_t                    m_recording = 0;        // recorders inside recordJob
-    uint32_t                    m_stealing = NoJob;     // the job the render thread records for a worker
-    bool                        m_stop = false;
+    std::atomic<uint32_t>       m_recording{0};         // helper threads inside runJobs
+    std::atomic<uint32_t>       m_recorderWaiters{0};   // threads inside waitRecorders
+    std::atomic<bool>           m_stop{false};
 };
 
 }}

@@ -6,6 +6,10 @@
 #include <platform/cached.h>
 #include <platform/config.h>
 #include <scenery.h>
+#include <visibility.h>
+#ifdef DEV_TOOLS
+#include "../../dev/draw_objects.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -85,6 +89,17 @@ void body(win32::WinApplication* app, x86::CPU& cpu)
     const x86::reg32 sec = cpu.ecx;
     const x86::reg32 ci = rc::ld32(entry + 0x8);
     const x86::reg32 inst = rc::ld32(sec + 0x20) + (rc::ld32(entry + 0x4) << 6);
+#ifdef DEV_TOOLS
+    if (drawobj::on())
+        drawobj::noteInstance(sec, rc::ld32(entry + 0x4), inst, ci);
+#endif
+    if (visibility::g_on && visibility::hidden(sec, rc::ld32(entry + 0x4), inst, ci))
+    {
+        SCENE_STATS(
+            if (scenery::logging())
+                ++scenery::g_counters.visibilityCulled;)
+        return leave();
+    }
     const int32_t ex = int32_t(rc::ld32(ci + 0x84));
     bool precullHidden = false;
     SCENE_STATS(

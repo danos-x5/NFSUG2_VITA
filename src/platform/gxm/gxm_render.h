@@ -13,6 +13,7 @@
 #include <psp2/kernel/sysmem.h>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <memory>
 #include <unordered_map>
@@ -511,6 +512,10 @@ private:
     bool startOcclusion();
     void replayOcclusion(const render::Frame& frame, uint32_t scene, const ScenePlan& p);
     void finishOcclusion(const render::Frame& frame, int label);
+    // debug_visibility_bake: appends the frame's objects, visible or not, to visibility_bake.bin.
+    void bakeOcclusion(const render::Frame& frame);
+    FILE*                       m_bake = nullptr;
+    uint32_t                    m_bakeFrames = 0;
 #endif
     NFSU_DEV_FIELD(uint32_t, m_skipVp, 0);              // debug_skip_vp: program bit mask not drawn
     NFSU_DEV_FIELD(uint32_t, m_skipFp, 0);              // debug_skip_fp

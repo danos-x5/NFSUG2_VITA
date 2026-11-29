@@ -122,7 +122,7 @@ void body(win32::WinApplication* app, x86::CPU& cpu)
         rc::st32(CurrentModel, model);
 #ifdef DEV_TOOLS
         if (drawobj::on())
-            drawobj::submitting(record);
+            drawobj::submitting(record, view);
 #endif
         const x86::reg32 instance = rc::ld32(item + 4);
         cpu.edx = (record & 0xffff0000u) | bits;

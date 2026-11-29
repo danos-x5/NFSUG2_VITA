@@ -2230,6 +2230,51 @@ void FrameRenderer::replayOcclusion(const render::Frame& frame, uint32_t scene, 
     sceGxmSetFrontVisibilityTestEnable(m_context, SCE_GXM_VISIBILITY_TEST_DISABLED);
 }
 
+void FrameRenderer::bakeOcclusion(const render::Frame& frame)
+{
+    sceGxmFinish(m_context);
+    if (!m_bake)
+    {
+        m_bake = fopen("ux0:data/NeedForSpeedUnderground2/visibility_bake.bin", "wb");
+        if (!m_bake)
+        {
+            logError("gxm: visibility bake: visibility_bake.bin not written");
+            render::g_occlusionBake.store(false, std::memory_order_relaxed);
+            return;
+        }
+    }
+    std::vector<uint32_t> objects;
+    objects.reserve(m_occlusionDraws.size());
+    for (uint32_t k = 0; k < m_occlusionDraws.size(); ++k)
+    {
+        const uint32_t key = frame.draws[m_occlusionDraws[k].draw].object;
+        if (!key)
+            continue;
+        uint32_t samples = 0;
+        for (uint32_t core = 0; core < 4; ++core)
+            samples += m_visibility[core * OcclusionMax + 2 * k + 1];
+        objects.push_back(key | (samples ? 0x80000000u : 0u));
+    }
+    std::sort(objects.begin(), objects.end(), [](uint32_t a, uint32_t b) {
+        return (a & 0x7fffffffu) != (b & 0x7fffffffu) ? (a & 0x7fffffffu) < (b & 0x7fffffffu) : a > b;
+    });
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < objects.size(); ++i)
+        if (!n || (objects[i] & 0x7fffffffu) != (objects[n - 1] & 0x7fffffffu))
+            objects[n++] = objects[i];
+    const uint32_t header[2] = {0x314b4256u, frame.index};
+    fwrite(header, 4, 2, m_bake);
+    fwrite(frame.eye, 4, 4, m_bake);
+    fwrite(&n, 4, 1, m_bake);
+    fwrite(objects.data(), 4, n, m_bake);
+    if ((++m_bakeFrames & 63) == 0)
+    {
+        fflush(m_bake);
+        logInfo("gxm: visibility bake: %u frames, last %u objects at (%.0f, %.0f, %.0f) yaw %.0f", unsigned(m_bakeFrames),
+                unsigned(n), double(frame.eye[0]), double(frame.eye[1]), double(frame.eye[2]), double(frame.eye[3]));
+    }
+}
+
 // Waits for the GPU, then logs each scene's replayed draws with no visible sample and writes occlusion_N.csv.
 void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
 {
@@ -2733,6 +2778,9 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
         w->recorder.precomputed = m_main.precomputed;
 #ifdef DEV_TOOLS
     int occlusion = render::g_occlusionRequest.exchange(-1, std::memory_order_acq_rel);
+    const bool bake = occlusion < 0 && frame.eyeSet && render::g_occlusionBake.load(std::memory_order_relaxed);
+    if (bake)
+        occlusion = 0;
     if (occlusion >= 0 && !startOcclusion())
         occlusion = -1;
     if (occlusion >= 0)
@@ -2961,7 +3009,9 @@ FrameRenderer::Shown FrameRenderer::drawFrame(const render::Frame& frame, const 
     }
     stall::mark(stall::g_gxm.render, "scenes_done");
 #ifdef DEV_TOOLS
-    if (occlusion >= 0)
+    if (occlusion >= 0 && bake)
+        bakeOcclusion(frame);
+    else if (occlusion >= 0)
         finishOcclusion(frame, occlusion);
 #endif
 #ifdef DEV_TOOLS

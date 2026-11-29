@@ -2243,7 +2243,7 @@ void FrameRenderer::bakeOcclusion(const render::Frame& frame)
             return;
         }
     }
-    std::vector<uint32_t> objects;
+    std::vector<std::pair<uint32_t, uint32_t>> objects;     // key, visible samples
     objects.reserve(m_occlusionDraws.size());
     for (uint32_t k = 0; k < m_occlusionDraws.size(); ++k)
     {
@@ -2253,20 +2253,26 @@ void FrameRenderer::bakeOcclusion(const render::Frame& frame)
         uint32_t samples = 0;
         for (uint32_t core = 0; core < 4; ++core)
             samples += m_visibility[core * OcclusionMax + 2 * k + 1];
-        objects.push_back(key | (samples ? 0x80000000u : 0u));
+        objects.push_back({key, samples});
     }
-    std::sort(objects.begin(), objects.end(), [](uint32_t a, uint32_t b) {
-        return (a & 0x7fffffffu) != (b & 0x7fffffffu) ? (a & 0x7fffffffu) < (b & 0x7fffffffu) : a > b;
-    });
+    std::sort(objects.begin(), objects.end());
     uint32_t n = 0;
     for (uint32_t i = 0; i < objects.size(); ++i)
-        if (!n || (objects[i] & 0x7fffffffu) != (objects[n - 1] & 0x7fffffffu))
+    {
+        if (n && objects[i].first == objects[n - 1].first)
+            objects[n - 1].second += objects[i].second;
+        else
             objects[n++] = objects[i];
-    const uint32_t header[2] = {0x314b4256u, frame.index};
+    }
+    const uint32_t header[2] = {0x324b4256u, frame.index};
     fwrite(header, 4, 2, m_bake);
     fwrite(frame.eye, 4, 4, m_bake);
     fwrite(&n, 4, 1, m_bake);
-    fwrite(objects.data(), 4, n, m_bake);
+    for (uint32_t i = 0; i < n; ++i)
+    {
+        const uint32_t record[2] = {objects[i].first, objects[i].second};
+        fwrite(record, 4, 2, m_bake);
+    }
     if ((++m_bakeFrames & 63) == 0)
     {
         fflush(m_bake);

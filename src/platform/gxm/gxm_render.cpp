@@ -2167,9 +2167,15 @@ void FrameRenderer::draw(Recorder& r, const render::Frame& frame, uint32_t index
 #ifdef DEV_TOOLS
     if (m_occlusionPass && &r == &m_main)
     {
-        sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_EQUAL);
         sceGxmSetFrontDepthWriteEnable(context, SCE_GXM_DEPTH_WRITE_DISABLED);
-        sceGxmSetFrontVisibilityTestIndex(context, m_occlusionIndex);
+        sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_ALWAYS);
+        sceGxmSetFrontFragmentProgramEnable(context, SCE_GXM_FRAGMENT_PROGRAM_DISABLED);
+        sceGxmSetFrontVisibilityTestIndex(context, 2 * m_occlusionIndex);
+        sceGxmDraw(context, primitiveType(s.primitive), SCE_GXM_INDEX_FORMAT_U16, d.indices ? d.indices : m_sequence,
+                   d.count);
+        sceGxmSetFrontFragmentProgramEnable(context, SCE_GXM_FRAGMENT_PROGRAM_ENABLED);
+        sceGxmSetFrontDepthFunc(context, SCE_GXM_DEPTH_FUNC_EQUAL);
+        sceGxmSetFrontVisibilityTestIndex(context, 2 * m_occlusionIndex + 1);
         c.last.depthFunc = 0xff;
     }
 #endif
@@ -2203,13 +2209,13 @@ bool FrameRenderer::startOcclusion()
     return error >= 0;
 }
 
-// After a scene's draws: each depth-writing, unblended draw again, counting its samples on the finished depth.
+// After a scene's draws: each depth-writing, unblended draw twice, counting its samples on screen and on the finished depth.
 void FrameRenderer::replayOcclusion(const render::Frame& frame, uint32_t scene, const ScenePlan& p)
 {
     sceGxmSetFrontVisibilityTestOp(m_context, SCE_GXM_VISIBILITY_TEST_OP_INCREMENT);
     sceGxmSetFrontVisibilityTestEnable(m_context, SCE_GXM_VISIBILITY_TEST_ENABLED);
     m_occlusionPass = true;
-    for (uint32_t n = 0; n < p.orderCount && m_occlusionDraws.size() < OcclusionMax; ++n)
+    for (uint32_t n = 0; n < p.orderCount && m_occlusionDraws.size() < OcclusionMax / 2; ++n)
     {
         const uint32_t index = m_order[p.firstOrder + n];
         const render::DrawCall& d = frame.draws[index];
@@ -2236,10 +2242,10 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
     snprintf(path, sizeof(path), "ux0:data/NeedForSpeedUnderground2/occlusion_%d.csv", label);
     FILE* f = fopen(path, "w");
     if (f)
-        fprintf(f, "scene,draw,width,height,vp,fp,alpha_test,prims,samples,texture0\n");
+        fprintf(f, "scene,draw,width,height,vp,fp,alpha_test,prims,on_screen,samples,texture0\n");
     struct Sum
     {
-        uint32_t draws = 0, prims = 0, hiddenDraws = 0, hiddenPrims = 0;
+        uint32_t draws = 0, prims = 0, hiddenDraws = 0, hiddenPrims = 0, offDraws = 0, offPrims = 0;
     };
     std::vector<Sum> scenes(frame.sceneCount);
     Sum programs[64];
@@ -2247,9 +2253,12 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
     for (uint32_t k = 0; k < m_occlusionDraws.size(); ++k)
     {
         const OcclusionDraw& o = m_occlusionDraws[k];
-        uint32_t samples = 0;
+        uint32_t samples = 0, onScreen = 0;
         for (uint32_t core = 0; core < 4; ++core)
-            samples += m_visibility[core * OcclusionMax + k];
+        {
+            onScreen += m_visibility[core * OcclusionMax + 2 * k];
+            samples += m_visibility[core * OcclusionMax + 2 * k + 1];
+        }
         const render::DrawCall& d = frame.draws[o.draw];
         const uint32_t n = prims(d);
         Sum& s = scenes[o.scene];
@@ -2257,11 +2266,13 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
         s.prims += n;
         s.hiddenDraws += samples == 0;
         s.hiddenPrims += samples == 0 ? n : 0;
+        s.offDraws += onScreen == 0;
+        s.offPrims += onScreen == 0 ? n : 0;
         if (f)
-            fprintf(f, "%u,%u,%u,%u,%s,%u,%u,%u,%u,%p\n", unsigned(o.scene), unsigned(o.draw),
+            fprintf(f, "%u,%u,%u,%u,%s,%u,%u,%u,%u,%u,%p\n", unsigned(o.scene), unsigned(o.draw),
                     unsigned(frame.scenes[o.scene].width), unsigned(frame.scenes[o.scene].height),
                     render::vertexProgram(render::VertexProgram(d.state.vertexProgram)).name,
-                    unsigned(d.state.fragmentProgram), unsigned(d.state.alphaTest), unsigned(n), unsigned(samples),
+                    unsigned(d.state.fragmentProgram), unsigned(d.state.alphaTest), unsigned(n), unsigned(onScreen), unsigned(samples),
                     static_cast<const void*>(d.state.textures[0]));
     }
     if (f)
@@ -2274,9 +2285,12 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
         const OcclusionDraw& o = m_occlusionDraws[k];
         if (o.scene != biggest)
             continue;
-        uint32_t samples = 0;
+        uint32_t samples = 0, onScreen = 0;
         for (uint32_t core = 0; core < 4; ++core)
-            samples += m_visibility[core * OcclusionMax + k];
+        {
+            onScreen += m_visibility[core * OcclusionMax + 2 * k];
+            samples += m_visibility[core * OcclusionMax + 2 * k + 1];
+        }
         const render::DrawCall& d = frame.draws[o.draw];
         Sum& s = programs[d.state.vertexProgram & 63];
         ++s.draws;
@@ -2289,9 +2303,10 @@ void FrameRenderer::finishOcclusion(const render::Frame& frame, int label)
         const Sum& s = scenes[i];
         if (s.draws)
             logInfo("gxm: occlusion check %d, scene %u (%ux%u): %u depth-writing draws (%u prims), %u with no visible "
-                    "pixel (%u prims, %.1f%%)", label, unsigned(i), unsigned(frame.scenes[i].width),
-                    unsigned(frame.scenes[i].height), unsigned(s.draws), unsigned(s.prims), unsigned(s.hiddenDraws),
-                    unsigned(s.hiddenPrims), s.prims ? 100.0 * s.hiddenPrims / s.prims : 0.0);
+                    "pixel (%u prims, %.1f%%), of them %u off screen or back-facing (%u prims)", label, unsigned(i),
+                    unsigned(frame.scenes[i].width), unsigned(frame.scenes[i].height), unsigned(s.draws),
+                    unsigned(s.prims), unsigned(s.hiddenDraws), unsigned(s.hiddenPrims),
+                    s.prims ? 100.0 * s.hiddenPrims / s.prims : 0.0, unsigned(s.offDraws), unsigned(s.offPrims));
     }
     for (uint32_t v = 0; v < 64; ++v)
     {

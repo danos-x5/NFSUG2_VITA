@@ -30,6 +30,8 @@
 #include "padbind.h"
 #include "textentry.h"
 #include "language.h"
+#include "overlay.h"
+#include "unlimiter.h"
 #include "game_folder.h"
 
 #include <lib/file.h>
@@ -275,6 +277,7 @@ int main(int argc, char** argv)
     pf::logSetInfo(pf::Config::getBool("log_info", true));
 #endif
     pf::logSetDeferred(NFSU_DEV_BOOL("log_async", true));
+    ug2::overlay::start(f.game);
     const std::vector<std::string> notices = ug2::notice::collect(cfgRead, f.config, ug2::readModSettings(f.game));
     if (!notices.empty())
     {
@@ -314,6 +317,7 @@ int main(int argc, char** argv)
 
     win32::File::setDataDirectory((f.data + "/").c_str());
     win32::File::setCdDirectory((f.game + "/").c_str());
+    win32::File::setOverlay(ug2::overlay::hostFiles());
     win32::registry::load(join(f.data, "registry.txt").c_str());
     ug2::language::configure(f.game);
     win32::kernel32::setModulePath(GuestExePath);
@@ -326,6 +330,8 @@ int main(int argc, char** argv)
         std::vector<win32::Section>().swap(sections);
         std::vector<uint8_t>().swap(image);
         ug2::modrt::applyPatches(win32::g_guestBase);
+        ug2::unlimiter::configure(f.game, (new win32::MemMap(ug2::unlimiter::TableBytes))->getBlockStart(),
+                                  ug2::modrt::unlExtraCustomization);
         ug2::mixer::configure(app);
         ug2::cull::configure(app);
         ug2::mixstats::configure(app);

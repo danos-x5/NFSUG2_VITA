@@ -99,6 +99,8 @@ bool unbindEntry(Binds* binds, Entry entry);
 bool isStick(Control control);
 // One control per action: stick pairs win, then lowest button.
 void onePerAction(Binds* binds);
+// Pre-0.9.0 import: right stick becomes free look, losses fall back.
+void rightStickToFreeLook(Binds* binds);
 
 const char* controlTypeName(int type);          // "1".."4", "Custom"
 const char* actionName(uint32_t action);        // English, for logs

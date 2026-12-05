@@ -17,11 +17,11 @@
 namespace ug2 { namespace visibility {
 
 bool g_on = false;
+int g_tablelessTrack = -1;
 
 namespace
 {
 
-const uint32_t RaceTrack = 0x0089e7a0;     // race parameters: track number
 const uint32_t PlayerViews[2] = {0x00832e50, 0x00832ec0};
 const float PositionSlack = 0.5f;
 
@@ -143,7 +143,10 @@ bool hidden(uint32_t sec, uint32_t index, uint32_t inst, uint32_t ci)
         return false;
     const int track = int(rc::ld32(RaceTrack));
     if (track != s_table.track)
+    {
         load(track);
+        g_tablelessTrack = s_table.cells.empty() ? track : -1;
+    }
     if (s_table.cells.empty())
         return false;
     const float x = rc::ldf32(ci + 0x60), y = rc::ldf32(ci + 0x64);

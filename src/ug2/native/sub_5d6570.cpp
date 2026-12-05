@@ -1,7 +1,9 @@
 // Native sub_5d6570: scenery instance cull, LOD pick, render-list entry and light flares (thiscall, ret 0xc).
 
 #include <native/common.h>
+#include <native/scenery_cull.h>
 #include <native/shadow.h>
+#include <native/sphere_pixels.h>
 #include <platform/switches.h>
 #include <platform/cached.h>
 #include <platform/config.h>
@@ -23,7 +25,6 @@ namespace ug2
 
 void sub_5d6570_guest(win32::WinApplication* app, x86::CPU& cpu);
 void sub_5bc300(win32::WinApplication* app, x86::CPU& cpu);
-void sub_5d64d0(win32::WinApplication* app, x86::CPU& cpu);
 void sub_5d6240(win32::WinApplication* app, x86::CPU& cpu);
 void sub_613540(win32::WinApplication* app, x86::CPU& cpu);
 void sub_43c990(win32::WinApplication* app, x86::CPU& cpu);
@@ -75,94 +76,69 @@ inline bool worthLowering(const scenery::Settings& set, x86::reg32 info, x86::re
     return set.lodSigns || (rc::ld32(info) & 0xffffff) != 0x5f5358;
 }
 
-// Callees keep ebx..ebp and x87 depth; trivial ones inlined.
-void body(win32::WinApplication* app, x86::CPU& cpu)
+// sub_5bc300's result for the instance's box, with the walk's planes.
+inline x86::reg32 testBox(const boxcull::Frustum& frustum, x86::reg32 inst)
 {
-    if (!NFSU_NATIVE("draw_scenery_native"))
-    {
-        ug2::sub_5d6570_guest(app, cpu);
-        return;
-    }
-    const x86::reg32 entry = cpu.esp;
-    const auto leave = [&] { cpu.esp = entry + 0x10; };
-
-    const x86::reg32 sec = cpu.ecx;
-    const x86::reg32 ci = rc::ld32(entry + 0x8);
-    const x86::reg32 inst = rc::ld32(sec + 0x20) + (rc::ld32(entry + 0x4) << 6);
-#ifdef DEV_TOOLS
-    if (drawobj::on())
-        drawobj::noteInstance(sec, rc::ld32(entry + 0x4), inst, ci);
+#if defined(__ARM_NEON) && !defined(NFSU_FPU_DOUBLE)
+    return x86::reg32(frustum.test(boxcull::load3(rc::host(inst)), boxcull::load3(rc::host(inst + 0xc))) >> 3);
+#else
+    (void)frustum;
+    (void)inst;
+    __builtin_trap();
 #endif
-    if (visibility::g_on && visibility::hidden(sec, rc::ld32(entry + 0x4), inst, ci))
-    {
-        SCENE_STATS(
-            if (scenery::logging())
-                ++scenery::g_counters.visibilityCulled;)
-        return leave();
-    }
-    const int32_t ex = int32_t(rc::ld32(ci + 0x84));
-    bool precullHidden = false;
-    SCENE_STATS(
-        if (scenery::logging())
-        {
-            const x86::reg32 cam = rc::ld32(ci + 0x40);
-            const int view = cam != 0x832e50 && cam != 0x832ec0;
-            ++scenery::g_counters.precullCalls[view];
-            scenery::g_counters.precullCells[view] += ex >= 0;
-        })
-    if (ex >= 0)
-    {
-        const x86::reg32 off = (rc::ld32(inst + 0x1c) << 7) + x86::reg32(ex >> 3);
-        if (rc::ld8(rc::ld32(sec + 0x30) + off) & (1u << (ex & 7)))
-        {
-            if (!scenery::logging())
-                return leave();
-            precullHidden = true;   // scene log: carried to the frustum test to count the on-screen ones
-        }
-    }
-    if (rc::ld8(ci + 0x44) & uint8_t(uint8_t(rc::ld16(inst + 0x1a)) ^ 0x60))
-        return leave();
+}
+
+// From the instance's model info on (the tests before it passed); callees keep ebx..ebp and x87 depth.
+void draw(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 entry, x86::reg32 sec, x86::reg32 ci, x86::reg32 inst,
+          x86::reg32 state, bool precullHidden, const boxcull::Frustum* frustum)
+{
+    const auto leave = [&] { cpu.esp = entry + 0x10; };
     const x86::reg32 info = rc::ld32(sec + 0x18) + x86::reg32(int32_t(int16_t(rc::ld16(inst + 0x18))) * 0x44);
     const x86::reg32 frame = ((entry - 0x4) & ~x86::reg32(15)) - 0x80;
 
-    x86::reg32 state = rc::ld32(entry + 0xc);
     if (state == 1)
     {
+        const auto call = [&] {
 #if defined(__ARM_NEON) && !defined(NFSU_FPU_DOUBLE)
-        const uint8x16_t b0 = vld1q_u8(rc::host(inst));
-        const uint8x8_t b1 = vld1_u8(rc::host(inst + 0x10));
-        x86::reg8* const box = rc::host(frame + 0x10);
-        vst1_u8(box, vget_low_u8(b0));
-        const uint32x2_t mid = vreinterpret_u32_u8(vget_high_u8(b0));
-        vst1_lane_u32(reinterpret_cast<uint32_t*>(box + 0x8), mid, 0);
-        vst1_lane_u32(reinterpret_cast<uint32_t*>(box + 0x10), mid, 1);
-        vst1_u8(box + 0x14, b1);
+            const uint8x16_t b0 = vld1q_u8(rc::host(inst));
+            const uint8x8_t b1 = vld1_u8(rc::host(inst + 0x10));
+            x86::reg8* const box = rc::host(frame + 0x10);
+            vst1_u8(box, vget_low_u8(b0));
+            const uint32x2_t mid = vreinterpret_u32_u8(vget_high_u8(b0));
+            vst1_lane_u32(reinterpret_cast<uint32_t*>(box + 0x8), mid, 0);
+            vst1_lane_u32(reinterpret_cast<uint32_t*>(box + 0x10), mid, 1);
+            vst1_u8(box + 0x14, b1);
 #else
-        rc::st32(frame + 0x10, rc::ld32(inst));
-        rc::stf32(frame + 0x14, float(ld(inst + 0x4)));
-        rc::stf32(frame + 0x18, float(ld(inst + 0x8)));
-        rc::stf32(frame + 0x20, float(ld(inst + 0xc)));
-        rc::stf32(frame + 0x24, float(ld(inst + 0x10)));
-        rc::stf32(frame + 0x28, float(ld(inst + 0x14)));
+            rc::st32(frame + 0x10, rc::ld32(inst));
+            rc::stf32(frame + 0x14, float(ld(inst + 0x4)));
+            rc::stf32(frame + 0x18, float(ld(inst + 0x8)));
+            rc::stf32(frame + 0x20, float(ld(inst + 0xc)));
+            rc::stf32(frame + 0x24, float(ld(inst + 0x10)));
+            rc::stf32(frame + 0x28, float(ld(inst + 0x14)));
 #endif
-        rc::st32(frame - 0x4, 0);
-        rc::st32(frame - 0x8, frame + 0x20);
-        rc::st32(frame - 0xc, frame + 0x10);
-        cpu.ecx = rc::ld32(ci + 0x40);
-        cpu.esp = frame - 0x10;
-        ug2::sub_5bc300(app, cpu);
-        state = cpu.eax;
+            rc::st32(frame - 0x4, 0);
+            rc::st32(frame - 0x8, frame + 0x20);
+            rc::st32(frame - 0xc, frame + 0x10);
+            cpu.ecx = rc::ld32(ci + 0x40);
+            cpu.esp = frame - 0x10;
+            ug2::sub_5bc300(app, cpu);
+            return cpu.eax;
+        };
+        if (!frustum)
+            state = call();
+        else
+        {
+            state = testBox(*frustum, inst);
+        }
         rc::st32(entry + 0xc, state);
         if (state == 0)
             return leave();
     }
 
-    rc::stf32(frame - 0x4, float(ld(0x7a47cc) + ld(info + 0x3c)));
-    rc::st32(frame - 0x8, inst + 0x20);
-    rc::st32(frame - 0xc, ci);
-    cpu.esp = frame - 0x10;
-    ug2::sub_5d64d0(app, cpu);
-    const int32_t px = int32_t(cpu.eax);
+    const float radius = float(ld(0x7a47cc) + ld(info + 0x3c));
+    x86::reg64 wide;
+    spherePixels(ci, inst + 0x20, radius, wide);
+    int32_t px = int32_t(x86::reg32(wide));
     if (px <= 1)
         return leave();
     if (precullHidden)
@@ -481,6 +457,55 @@ void body(win32::WinApplication* app, x86::CPU& cpu)
     leave();
 }
 
+void body(win32::WinApplication* app, x86::CPU& cpu)
+{
+    if (!NFSU_NATIVE("draw_scenery_native"))
+    {
+        ug2::sub_5d6570_guest(app, cpu);
+        return;
+    }
+    const x86::reg32 entry = cpu.esp;
+    const auto leave = [&] { cpu.esp = entry + 0x10; };
+
+    const x86::reg32 sec = cpu.ecx;
+    const x86::reg32 ci = rc::ld32(entry + 0x8);
+    const x86::reg32 inst = rc::ld32(sec + 0x20) + (rc::ld32(entry + 0x4) << 6);
+#ifdef DEV_TOOLS
+    if (drawobj::on())
+        drawobj::noteInstance(sec, rc::ld32(entry + 0x4), inst, ci);
+#endif
+    if (visibility::mayHide() && visibility::hidden(sec, rc::ld32(entry + 0x4), inst, ci))
+    {
+        SCENE_STATS(
+            if (scenery::logging())
+                ++scenery::g_counters.visibilityCulled;)
+        return leave();
+    }
+    const int32_t ex = int32_t(rc::ld32(ci + 0x84));
+    bool precullHidden = false;
+    SCENE_STATS(
+        if (scenery::logging())
+        {
+            const x86::reg32 cam = rc::ld32(ci + 0x40);
+            const int view = cam != 0x832e50 && cam != 0x832ec0;
+            ++scenery::g_counters.precullCalls[view];
+            scenery::g_counters.precullCells[view] += ex >= 0;
+        })
+    if (ex >= 0)
+    {
+        const x86::reg32 off = (rc::ld32(inst + 0x1c) << 7) + x86::reg32(ex >> 3);
+        if (rc::ld8(rc::ld32(sec + 0x30) + off) & (1u << (ex & 7)))
+        {
+            if (!scenery::logging())
+                return leave();
+            precullHidden = true;   // scene log: carried to the frustum test to count the on-screen ones
+        }
+    }
+    if (rc::ld8(ci + 0x44) & uint8_t(uint8_t(rc::ld16(inst + 0x1a)) ^ 0x60))
+        return leave();
+    draw(app, cpu, entry, sec, ci, inst, rc::ld32(entry + 0xc), precullHidden, nullptr);
+}
+
 void declare(x86::CPU& entry, shadow::Spans& spans)
 {
     const x86::reg32 ci = rc::ld32(entry.esp + 0x8);
@@ -494,6 +519,30 @@ void declare(x86::CPU& entry, shadow::Spans& spans)
 // eax, ecx and edx are not compared: sub_5d69b0 reloads them after the call.
 const shadow::Spec spec = {"sub_5d6570", shadow::Ebx | shadow::Ebp | shadow::Esi | shadow::Edi | shadow::Esp, 0, false, false};
 
+}
+
+scenery_cull::Direct scenery_cull::direct()
+{
+    bool on = NFSU_NATIVE("draw_scenery_native") && !scenery::logging();
+#ifdef DEV_TOOLS
+    on = on && !drawobj::on();
+#endif
+#ifdef NFSU_NATIVE_SHADOW
+    on = on && !shadow::enabled();
+#endif
+    return {on, on && visibility::mayHide()};
+}
+
+void scenery_cull::drawInstance(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 entry, x86::reg32 section,
+                                x86::reg32 ci, x86::reg32 index, x86::reg32 inst, x86::reg32 state, bool mayHide,
+                                const boxcull::Frustum* frustum)
+{
+    if (mayHide && visibility::hidden(section, index, inst, ci))
+    {
+        cpu.esp = entry + 0x10;
+        return;
+    }
+    draw(app, cpu, entry, section, ci, inst, state, false, frustum);
 }
 
 void sub_5d6570(win32::WinApplication* app, x86::CPU& cpu)

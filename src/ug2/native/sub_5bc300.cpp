@@ -79,16 +79,10 @@ float32x4_t load4(x86::reg32 address)
     return vreinterpretq_f32_u8(vld1q_u8(rc::host(address)));
 }
 
-// x, y, z, z.
-float32x4_t load3(x86::reg32 address)
-{
-    return vcombine_f32(vreinterpret_f32_u8(vld1_u8(rc::host(address))), vdup_n_f32(rc::ldf32(address + 8)));
-}
-
 // boxcull::transform and test in NEON, same order; lane 3 unused.
 int testNeon(x86::reg32 boxA, x86::reg32 boxB, x86::reg32 matrix, x86::reg32 planes)
 {
-    float32x4_t a = load3(boxA), b = load3(boxB);
+    float32x4_t a = boxcull::load3(rc::host(boxA)), b = boxcull::load3(rc::host(boxB));
     if (matrix != 0)
     {
         float32x4_t lo = load4(matrix + 0x30), hi = lo;
@@ -104,38 +98,9 @@ int testNeon(x86::reg32 boxA, x86::reg32 boxB, x86::reg32 matrix, x86::reg32 pla
         a = lo;
         b = hi;
     }
-    const float32x4_t c = vmulq_lane_f32(vaddq_f32(b, a), vld1_dup_f32(hostFloats(Half)), 0);
-    const float32x4_t e = vsubq_f32(b, c);
-    const float32x2_t c01 = vget_low_f32(c), c2 = vget_high_f32(c);
-    const float32x2_t e01 = vget_low_f32(e), e2 = vget_high_f32(e);
-    const float* p = hostFloats(planes);
-    const float32x4x4_t f = vld4q_f32(p);
-    const float32x2x4_t g = vld4_f32(p + 16);
-    const float32x4_t limit = vld1q_dup_f32(hostFloats(Zero));
-    const float32x4_t rf = vaddq_f32(vaddq_f32(vmulq_lane_f32(vabsq_f32(f.val[2]), e2, 0),
-                                               vmulq_lane_f32(vabsq_f32(f.val[0]), e01, 0)),
-                                     vmulq_lane_f32(vabsq_f32(f.val[1]), e01, 1));
-    const float32x4_t sf = vaddq_f32(vaddq_f32(vaddq_f32(vmulq_lane_f32(f.val[2], c2, 0), vmulq_lane_f32(f.val[0], c01, 0)),
-                                               vmulq_lane_f32(f.val[1], c01, 1)),
-                                     f.val[3]);
-    const float32x2_t rg = vadd_f32(vadd_f32(vmul_lane_f32(vabs_f32(g.val[2]), e2, 0),
-                                             vmul_lane_f32(vabs_f32(g.val[0]), e01, 0)),
-                                    vmul_lane_f32(vabs_f32(g.val[1]), e01, 1));
-    const float32x2_t sg = vadd_f32(vadd_f32(vadd_f32(vmul_lane_f32(g.val[2], c2, 0), vmul_lane_f32(g.val[0], c01, 0)),
-                                             vmul_lane_f32(g.val[1], c01, 1)),
-                                    g.val[3]);
-    const uint32x4_t bitsF = {1u, 2u, 4u, 8u};
-    const uint32x2_t bitsG = {16u, 32u};
-    const uint32x4_t outF = vandq_u32(vcltq_f32(vaddq_f32(sf, rf), limit), bitsF);
-    const uint32x4_t inF = vandq_u32(vcltq_f32(vsubq_f32(sf, rf), limit), bitsF);
-    const uint32x2_t outG = vand_u32(vclt_f32(vadd_f32(sg, rg), vget_low_f32(limit)), bitsG);
-    const uint32x2_t inG = vand_u32(vclt_f32(vsub_f32(sg, rg), vget_low_f32(limit)), bitsG);
-    const uint32x2_t out = vorr_u32(vorr_u32(vget_low_u32(outF), vget_high_u32(outF)), outG);
-    const uint32x2_t in = vorr_u32(vorr_u32(vget_low_u32(inF), vget_high_u32(inF)), inG);
-    const uint32x2_t flags = vpadd_u32(out, in);
-    const uint32_t reject = vget_lane_u32(flags, 0);
-    const int plane = __builtin_ctz(reject | 1u << NoPlane);
-    return reject ? plane : vget_lane_u32(flags, 1) ? plane | 1 << 3 : plane | 2 << 3;
+    boxcull::Frustum frustum;
+    frustum.load(hostFloats(planes), hostFloats(Half), hostFloats(Zero));
+    return frustum.test(a, b);
 }
 
 #endif
@@ -151,9 +116,14 @@ int mode()
     return Scalar;
 }
 
+int cachedMode()
+{
+    return pf::cachedStatic([] { return mode(); });
+}
+
 void body(win32::WinApplication* app, x86::CPU& cpu)
 {
-    const int use = pf::cachedStatic([] { return mode(); });
+    const int use = cachedMode();
     if (use == Guest)
     {
         sub_5bc300_guest(app, cpu);
@@ -183,6 +153,13 @@ void declare(x86::CPU&, shadow::Spans&) {}
 const shadow::Spec spec = {"sub_5bc300", shadow::Eax | shadow::Ecx | shadow::Edx | shadow::Ebx | shadow::Ebp | shadow::Esi | shadow::Edi, 0, false, false};
 
 }
+
+#ifdef UG2_BOX_NEON
+bool boxcull::neonMode()
+{
+    return cachedMode() == Neon;
+}
+#endif
 
 void sub_5bc300(win32::WinApplication* app, x86::CPU& cpu)
 {

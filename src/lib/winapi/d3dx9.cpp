@@ -6,6 +6,7 @@
 #include <winapi/d3d9_native.h>
 #include <winapi/d3d9_fxtables.h>
 #include <winapi/d3d9_probe.h>
+#include <winapi/d3d9_unknown_bits.h>
 #include <winapi/kernel32.h>
 #include <lib/heap.h>
 #include <platform/switches.h>
@@ -356,28 +357,14 @@ struct Values
     {
         if (unknown.empty())
             unknown.assign((s_totalFloats + 63) / 64, 0);
-        for (uint32_t i = offset; i < offset + n; ++i)
-        {
-            const uint64_t bit = uint64_t(1) << (i & 63);
-            unknownCount += !(unknown[i >> 6] & bit);
-            unknown[i >> 6] |= bit;
-        }
+        unknownCount += unknownbits::set(unknown.data(), offset, n);
     }
     // Whether any of the floats was unknown; they are known again.
     bool takeUnknown(uint32_t offset, uint32_t n)
     {
-        bool any = false;
-        for (uint32_t i = offset; i < offset + n; ++i)
-        {
-            const uint64_t bit = uint64_t(1) << (i & 63);
-            if (unknown[i >> 6] & bit)
-            {
-                unknown[i >> 6] &= ~bit;
-                --unknownCount;
-                any = true;
-            }
-        }
-        return any;
+        const uint32_t taken = unknownbits::take(unknown.data(), offset, n);
+        unknownCount -= taken;
+        return taken != 0;
     }
     // The store must be recorded even when the value is equal: a segment pends or may have written the floats.
     bool staleStore(uint32_t offset, uint32_t n)

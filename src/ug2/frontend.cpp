@@ -103,6 +103,8 @@ struct Step
     int touchTo[2] = { -1, -1 };
     int stick[2] = { 0, 0 };
     bool shot = false;       // DEV_TOOLS: save the shown frame as shot_sN.bmp instead of pressing
+    int jump = 0;            // DEV_TOOLS: 1 "goto<x>_<y>[_<heading>]" moves the player's car, 2 "pos" logs it
+    float jx = 0, jy = 0, jh = -1;
 };
 
 std::vector<Step> s_steps;
@@ -368,8 +370,13 @@ void parseSteps(const std::string& text)
             step.screen = condition;
         Press press = {};
         step.shot = token == "shot";
+        if (token == "pos")
+            step.jump = 2;
+        else if (token.compare(0, 4, "goto") == 0
+                 && sscanf(token.c_str() + 4, "%f_%f_%f", &step.jx, &step.jy, &step.jh) >= 2)
+            step.jump = 1;
         bool valid = !token.empty();
-        for (size_t b = 0; valid && !step.shot && b <= token.size();)
+        for (size_t b = 0; valid && !step.shot && !step.jump && b <= token.size();)
         {
             size_t p = token.find('+', b);
             if (p == std::string::npos)
@@ -693,6 +700,45 @@ void logGraphics(reg32 frame)
     pf::logInfo("fe: graphics in the race at frame %u:%s", unsigned(frame), line.c_str());
 }
 
+// boot_steps "goto"/"pos": the game's hot-position jump (online-merge mp goto).
+void jumpStep(unsigned index, const Step& step)
+{
+#ifdef DEV_TOOLS
+    const reg32 player = rc::ld32(0x008900ac);
+    const reg32 car = player ? rc::ld32(player + 4) : 0;
+    if (!car)
+    {
+        pf::logInfo("fe: step %u %s: no player car", index, step.jump == 1 ? "goto" : "pos");
+        return;
+    }
+    const float x = rc::ldf32(car + 0x60), y = rc::ldf32(car + 0x64), z = rc::ldf32(car + 0x68);
+    pf::logInfo("fe: step %u pos %.1f %.1f %.1f speed %.1f heading %u", index, x, y, z, rc::ldf32(car + 0x42c),
+                unsigned(rc::ld16(car + 0x40c)));
+    if (step.jump != 1)
+        return;
+    const reg32 body = rc::ld32(car + 0x3c);
+    const reg32 rigid = body && rc::ld32(body + 0x5c) ? rc::ld32(body + 0x68) : 0;
+    for (reg32 i = 0; i < 3; ++i)
+    {
+        rc::stf32(car + 0x70 + 4 * i, 0.0f);
+        if (rigid)
+        {
+            rc::stf32(rigid + 0xa0 + 4 * i, 0.0f);
+            rc::stf32(rigid + 0x70 + 4 * i, 0.0f);
+        }
+    }
+    rc::stf32(0x00890140, step.jx);
+    rc::stf32(0x00890144, step.jy);
+    rc::stf32(0x00890148, z + 0.5f);
+    rc::st16(0x008900d0, step.jh >= 0 ? uint16_t(int(step.jh * 65536.0f / 360.0f)) : rc::ld16(car + 0x40c));
+    rc::st8(0x008900ce, 1);
+    rc::st8(0x008900cd, 1);
+    pf::logInfo("fe: step %u goto %.1f %.1f heading %.0f", index, step.jx, step.jy, step.jh);
+#else
+    pf::logInfo("fe: step %u goto/pos skipped (DEV_TOOLS builds only)", index);
+#endif
+}
+
 // boot_steps "shot": writes the shown frame as shot_sN.bmp.
 void shotStep(unsigned index)
 {
@@ -741,6 +787,13 @@ uint32_t stepInputs(reg32 frame, reg32 state, const std::string& boot, const std
         s_stepFrame = frame;
         pf::logInfo("fe: step %u press at frame %u, game state %u, screens %s / %s", unsigned(s_step), unsigned(frame),
                     unsigned(state), boot.c_str(), cur.c_str());
+        if (step.jump)
+        {
+            jumpStep(unsigned(s_step), step);
+            s_stepPhase = 0;
+            ++s_step;
+            return 0;
+        }
         if (step.shot)
         {
             shotStep(unsigned(s_step));

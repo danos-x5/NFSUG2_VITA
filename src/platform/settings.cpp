@@ -325,6 +325,10 @@ const Setting s_table[] =
     NATIVE_ALWAYS("anim_quant_native", "quantised keyframe sampling"),
     NATIVE_ALWAYS("anim_quant3_native", "quantised three-channel keyframe sampling"),
     NATIVE("movies_convert_native", "the movie frame conversion"),
+    NATIVE("road_scan_native", "the road segment search"),
+    BOOL("road_scan_check", Developer, 0, "Check the native road segment search against the translated code.", 0),
+    NATIVE("submit_mesh_native", "the mesh submit"),
+    BOOL("submit_mesh_check", Developer, 0, "Check the native mesh submit against the translated code.", DT),
 
     // ---- Developer: save folder, files ----
     STR("save_dir", Developer, "", "Save folder override; empty uses the folder below the data folder.", 0),

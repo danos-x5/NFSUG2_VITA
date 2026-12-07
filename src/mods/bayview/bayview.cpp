@@ -5,6 +5,7 @@
 #include "bayview_files.h"
 #include <overlay.h>
 #include <cstdlib>
+#include <string>
 
 namespace ug2 { namespace mods {
 
@@ -33,6 +34,8 @@ const BayviewCar s_gs300("Lexus GS300", BayviewCars[0]);
 const BayviewCar s_civic("Honda Civic Si EG6", BayviewCars[1]);
 const BayviewCar s_fx45("Infiniti FX45", BayviewCars[2]);
 const BayviewCar s_corvette("Chevrolet Corvette C5", BayviewCars[3]);
+const modreq::Setting s_unlocked(BayviewName, "Initially Unlocked", BayviewFolder, "Unlock", "InitiallyUnlocked",
+                                 modreq::Kind::Bool, "0", "0", "0");
 
 // The archive's pinned files, unpacked for the installer.
 std::vector<FileLocation> bayviewFiles()
@@ -50,15 +53,44 @@ uint64_t bayviewWrites()
     return bayview::installBytes(all);
 }
 
+// Each car's US career unlock, then our install note.
+const char* carNote(Id id)
+{
+    static const std::string Install =
+        " The first car switched on downloads the pack into mods/bayview.data; Save installs the chosen cars into "
+        "mods/bayview. All cars off: the game is stock and the files stay. Saves keep a car that is switched off and "
+        "give it back when it is on again.";
+    static const std::string Notes[] = {
+        "Unlocks in career: Stage 3, with the Lexus IS300. Initially Unlocked on: from the start." + Install,
+        "Unlocks in career: from the start (with the Mazda Miata). Initially Unlocked: no change." + Install,
+        "Unlocks in career: Stage 4, with the Infiniti G35. Initially Unlocked on: from the start." + Install,
+        "Unlocks in career: Stage 5, with the Subaru Impreza WRX STi. Initially Unlocked on: from the start." +
+            Install,
+    };
+    return Notes[id - BayviewGs300].c_str();
+}
+
 Feature car(Id id, const BayviewCar& setting)
 {
     return { id, modreq::SettingCount, BayviewsBest,
              "This pack currently has the following cars: Lexus GS300, Honda Civic Si (EG6), Infiniti FX45 [SUV], "
              "Chevrolet Corvette (C5). All of the cars in this mod are hand modelled by me",
-             "1 installs the car", { "bayview_cars" }, &setting,
-             "The first car switched on downloads the pack into mods/bayview.data; Save installs the chosen cars into "
-             "mods/bayview. All cars off: the game is stock and the files stay. Saves keep a car that is switched off "
-             "and give it back when it is on again." };
+             "1 installs the car", { "bayview_cars" }, &setting, carNote(id) };
+}
+
+Feature unlocked()
+{
+    return { BayviewUnlocked, modreq::SettingCount, BayviewsBest,
+             "Unlocks this car (if it's set as a racing car) from the beginning.",
+             "1 unlocks the pack's cars from the start", { "bayview_unlocked" }, &s_unlocked,
+             "One switch for all four cars, in career and Quick Race. Off: each car unlocks with its career event (the "
+             "Civic EG is a starter car; see each car). On: all four from the start. Cars a save already holds stay; "
+             "Save needs no reinstall." };
+}
+
+bool isCar(const Feature& feature)
+{
+    return feature.id >= BayviewGs300 && feature.id <= BayviewCorvette;
 }
 
 int bayviewBits(const overlay::Status& s)
@@ -88,12 +120,14 @@ BayviewPack::BayviewPack()
         { "Cars", "CIVICEG", "1", true },
         { "Cars", "INFIFX45", "1", true },
         { "Cars", "CORVETTEC5", "1", true },
+        { "Unlock", "InitiallyUnlocked", "0", true },
     },
     {
         car(BayviewGs300, s_gs300),
         car(BayviewCivic, s_civic),
         car(BayviewFx45, s_fx45),
         car(BayviewCorvette, s_corvette),
+        unlocked(),
     },
     Install::ModFolder,
     {
@@ -133,26 +167,29 @@ State BayviewPack::read(const Feature& feature, const std::string& gameFolder) c
     State s;
     s.iniFound = cars != 0;
     s.keyFound = true;
-    s.value = (cars >> (feature.id - BayviewGs300)) & 1;
+    s.value = isCar(feature) ? (cars >> (feature.id - BayviewGs300)) & 1 : bayviewUnlocked(gameFolder, {});
     s.on = s.value != 0;
     return s;
 }
 
 std::string BayviewPack::notice(const Feature& feature, const std::string& gameFolder) const
 {
-    return (bayviewOutdated(gameFolder) >> (feature.id - BayviewGs300)) & 1
+    return isCar(feature) && (bayviewOutdated(gameFolder) >> (feature.id - BayviewGs300)) & 1
                ? "Installed by another version: off until Save rebuilds it." : "";
 }
 
-bool BayviewPack::met(const Feature&, const std::string& gameFolder, const Values& values) const
+bool BayviewPack::met(const Feature& feature, const std::string& gameFolder, const Values& values) const
 {
+    if (!isCar(feature))
+        return true;
     const int chosen = bayviewChosen(gameFolder, values);
     return chosen == 0 || chosen == bayviewInstalled(gameFolder) || bayviewData(gameFolder);
 }
 
 bool BayviewPack::changed(const std::string& gameFolder, const Values& values) const
 {
-    return bayviewChosen(gameFolder, values) != bayviewOn(gameFolder);
+    return bayviewChosen(gameFolder, values) != bayviewOn(gameFolder) ||
+           bayviewUnlocked(gameFolder, values) != bayviewUnlocked(gameFolder, {});
 }
 
 uint64_t BayviewPack::buildBytes(const std::string& gameFolder, const Values& values) const
@@ -199,6 +236,14 @@ int bayviewChosen(const std::string& gameFolder, const Values& values)
             cars = atof(v.second.c_str()) != 0 ? cars | bit : cars & ~bit;
         }
     return cars;
+}
+
+bool bayviewUnlocked(const std::string& gameFolder, const Values& values)
+{
+    for (auto& v : values)
+        if (v.first == BayviewUnlocked)
+            return atof(v.second.c_str()) != 0;
+    return overlay::status(gameFolder, bayview::Name).unlocked;
 }
 
 }}

@@ -1,6 +1,7 @@
 // NFSU2 Unlimiter 3.1.1.1337's car capacity caves, run by the call switches in src/ug2/native/unlimiter.cpp.
 
 #include "unlimiter.h"
+#include "carsave.h"
 #include "overlay.h"
 #define MINI_CASE_SENSITIVE
 #include "mini/ini.h"
@@ -259,10 +260,50 @@ bool canBeDrivenByAi(const std::string& name)
     return readInteger(name, "CanBeDrivenByAI", 1) == 1;
 }
 
+namespace
+{
+
+// The active car set's choice for its car; -1 otherwise.
+int carSetUnlocked(const std::string& name)
+{
+    const overlay::Status& set = overlay::current();
+    if (!overlay::active() || !set.carSet || !overlay::stampCars(set.stamp).count(name))
+        return -1;
+    return set.unlocked ? 1 : 0;
+}
+
+}
+
 bool initiallyUnlocked(const std::string& name)
 {
+    // Port: a car set's cars take its own InitiallyUnlocked choice (docs/unlimiter.md#car-sets-initially-unlocked)
+    const int set = carSetUnlocked(name);
+    if (set >= 0)
+        return set == 1;
     // NFSU2 Unlimiter 3.1.1.1337 [Car capacity] IsInitiallyUnlocked: UnlimiterData\<car>.ini [Main] InitiallyUnlocked, 0
     return readInteger(name, "InitiallyUnlocked", 0) == 1;
+}
+
+int careerLoaded()
+{
+    const overlay::Status& set = overlay::current();
+    if (!overlay::active() || !set.carSet || !set.unlocked)
+        return 0;
+    const reg32 table = rc::ld32(CarUnlocks);
+    const int32_t count = int32_t(rc::ld32(CarUnlockCount));
+    int cleared = 0;
+    for (const std::string& car : overlay::stampCars(set.stamp))
+        for (int32_t i = 0; table && i < count; ++i)
+        {
+            const reg32 record = table + reg32(i) * CarUnlockSize;
+            if (rc::ld32(record) != carsave::stringHash(car) || (!rc::ld32(record + 4) && !rc::ld32(record + 8)))
+                continue;
+            rc::st32(record + 4, 0);
+            rc::st32(record + 8, 0);
+            ++cleared;
+            pf::logInfo("unlimiter: %s %s: InitiallyUnlocked, no career event needed", set.name.c_str(), car.c_str());
+        }
+    return cleared;
 }
 
 CarLoad carInfoLoaded()

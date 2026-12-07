@@ -1,7 +1,8 @@
 #ifndef MODS_BAYVIEW_H_
 #define MODS_BAYVIEW_H_
 
-// Bayview's Best Car Pack 2.0.1 as the launcher knows it; its four switches are the cars in mods/bayview.ini.
+// Bayview's Best Car Pack 2.0.1 as the launcher knows it; its switches, the cars and Initially Unlocked, are in
+// mods/bayview.ini.
 
 #include "../mod.h"
 
@@ -37,6 +38,8 @@ int bayviewOn(const std::string& gameFolder);
 bool bayviewData(const std::string& gameFolder);
 // Car bits from the Mods tab's values, else those on.
 int bayviewChosen(const std::string& gameFolder, const Values& values);
+// Initially Unlocked from the Mods tab's values, else mods/bayview.ini's.
+bool bayviewUnlocked(const std::string& gameFolder, const Values& values);
 
 }}
 

@@ -128,6 +128,8 @@ NATIVE_OVERRIDES = [
     0x700150,
     # NFSU2 Unlimiter 3.1.1.1337 [Car capacity]: LoaderPerformanceConfigChunk, then its fill-up (src/ug2/native/sub_599440.cpp)
     0x599440,
+    # GCareer chunk loader, then a car set's initially unlocked cars (src/ug2/native/sub_512c00.cpp)
+    0x512c00,
     # NFSU2 Unlimiter 3.1.1.1337 [Main] EnableExtraCustomization (src/ug2/native/sub_<hex>.cpp): CustomizeNeonMenu::Setup,
     # IceSelectionScreen::Setup, ChooseRimBrand::Setup, IsRimAvailable, RimsBrowser::RefreshHeader,
     # ChooseDecalCategory::Setup, CarCustomizeManager::GetLayoutPart, GetPartsList, ChoosePaintScreen::ScrollPaintTypes,

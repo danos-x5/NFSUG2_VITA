@@ -129,6 +129,7 @@ bool validZip(const std::string& zip)
 }
 
 const char* const CarsKey = "Cars = ";
+const char* const UnlockedLine = "InitiallyUnlocked = 1\n";
 
 std::string upper(std::string text)
 {
@@ -162,9 +163,9 @@ std::string joinCars(const Cars& cars)
     return text.empty() ? "none" : text;
 }
 
-std::string formatCars(const Cars& cars)
+std::string formatCars(const Cars& cars, bool unlocked)
 {
-    return "[" + std::string(SwitchSection) + "]\n" + CarsKey + joinCars(cars) + "\n";
+    return "[" + std::string(SwitchSection) + "]\n" + CarsKey + joinCars(cars) + "\n" + (unlocked ? UnlockedLine : "");
 }
 
 bool validCars(const Cars& cars)
@@ -414,10 +415,12 @@ Cars stampCars(const Stamp& stamp)
     return cars;
 }
 
-bool readCars(const std::string& folder, Cars* cars, std::string* why)
+bool readCars(const std::string& folder, Cars* cars, std::string* why, bool* unlocked)
 {
     const std::string file = folder + CarsSuffix;
     cars->clear();
+    if (unlocked)
+        *unlocked = false;
     std::string text, plain;
     if (!readAll(file, &text))
     {
@@ -427,11 +430,14 @@ bool readCars(const std::string& folder, Cars* cars, std::string* why)
     for (size_t i = 0; i < text.size(); ++i)
         if (text[i] != '\r' || i + 1 >= text.size() || text[i + 1] != '\n')
             plain += text[i];
+    const size_t line = strlen(UnlockedLine);
+    const bool on = plain.size() > line && plain.compare(plain.size() - line, line, UnlockedLine) == 0;
+    const std::string cut = on ? plain.substr(0, plain.size() - line) : plain;
     Cars found;
-    const size_t start = plain.find(CarsKey), end = plain.rfind('\n');
+    const size_t start = cut.find(CarsKey), end = cut.rfind('\n');
     if (start != std::string::npos && end != std::string::npos && end > start + strlen(CarsKey))
     {
-        const std::string value = plain.substr(start + strlen(CarsKey), end - start - strlen(CarsKey));
+        const std::string value = cut.substr(start + strlen(CarsKey), end - start - strlen(CarsKey));
         for (size_t at = 0; value != "none" && at <= value.size();)
         {
             const size_t comma = std::min(value.find(',', at), value.size());
@@ -439,16 +445,18 @@ bool readCars(const std::string& folder, Cars* cars, std::string* why)
             at = comma + 1;
         }
     }
-    if (plain != formatCars(found) || !validCars(found))
+    if (plain != formatCars(found, on) || !validCars(found))
     {
         *why = file + " is damaged (" + std::to_string(text.size()) + " bytes: \"" + shown(text) + "\")";
         return false;
     }
     *cars = found;
+    if (unlocked)
+        *unlocked = on;
     return true;
 }
 
-bool writeCars(const std::string& folder, const Cars& cars)
+bool writeCars(const std::string& folder, const Cars& cars, bool unlocked)
 {
     const std::string file = folder + CarsSuffix;
     std::string before, why;
@@ -459,9 +467,12 @@ bool writeCars(const std::string& folder, const Cars& cars)
         return false;
     }
     Cars back;
-    if (writeAll(file, formatCars(cars)) && readCars(folder, &back, &why) && back == cars)
+    bool unlockedBack = false;
+    if (writeAll(file, formatCars(cars, unlocked)) && readCars(folder, &back, &why, &unlockedBack) && back == cars &&
+        unlockedBack == unlocked)
     {
-        pf::logInfo("overlay: %s: cars %s", file.c_str(), joinCars(cars).c_str());
+        pf::logInfo("overlay: %s: cars %s%s", file.c_str(), joinCars(cars).c_str(),
+                    unlocked ? ", initially unlocked" : "");
         return true;
     }
     if (existed)
@@ -516,6 +527,12 @@ Status status(const std::string& gameFolder, const std::string& name)
         s.reason = why;
     else if (isCarSet(folder))
         carsOn(folder, s.stamp, &s.reason, &s.carsBad);
+    s.carSet = isCarSet(folder);
+    if (s.carSet)
+    {
+        Cars chosen;
+        readCars(folder, &chosen, &why, &s.unlocked);
+    }
     s.outdated = s.complete && isCarSet(folder) && outdatedCarSet(folder, s.stamp);
     return s;
 }

@@ -55,6 +55,7 @@ struct Options
     std::string modRoot;        // the unpacked archive: ModInstaller.end and MODCARS
     BaseFiles* base = nullptr;  // null: the game folder's files
     bool cars[CarCount] = { true, true, true, true };
+    bool unlocked = false;      // the cars' InitiallyUnlocked, in mods/bayview.ini
     std::string zipSha256 = "-";
     std::function<void(float fraction, const std::string& text)> progress;
     const std::atomic<bool>* abort = nullptr;
@@ -62,6 +63,7 @@ struct Options
     std::function<bool(const std::string& step, std::string* error)> fault;  // tests: false fails that step
     bin::Keys* keys = nullptr;  // tests: fresh keys with their own list; null: listKeys()
     bool stockCarTypes = true;  // false: Binary's rewrite of the stock car types (tests)
+    bool corvetteWithImpreza = true;    // false: Binary's S5_URL_4 unlock of the Corvette (tests)
 };
 
 // Checks needing no mod files: other mods, cars, stock files.

@@ -39,6 +39,7 @@ struct CarQuestion
 };
 const char* const GlobalB = "GLOBAL/GlobalB.lzc";
 const uint32_t CarTypeInfosChunk = 0x34600, CarTypeInfoBytes = 0x890, StockCarTypes = 46;
+const uint32_t CareerChunk = 0x80034a10, CarUnlocksChunk = 0x34a1f, CarUnlockBytes = 0xc;
 
 const CarQuestion Questions[] = {
     { "Install Lexus GS300?", Gs300 },
@@ -180,6 +181,55 @@ bool keepStockCars(BaseFiles& base, bin::Bytes* data, std::string* error)
         }
     // Bayview's Best 2.0.1: deviation (user decision, 30 Nov 2026): the stock car types keep the game's bytes, not Binary's TOP_ENGINE / 3 and TOP_TURBO / 10 rewrite
     memcpy(to, from, StockCarTypes * CarTypeInfoBytes);
+    return true;
+}
+
+// Each career's GCarUnlocks record of a car.
+std::vector<uint8_t*> carUnlocks(bin::Bytes& file, const char* car)
+{
+    std::vector<uint8_t*> found;
+    const uint32_t key = bin::hash(car);
+    for (size_t at = 0; at + 8 <= file.size();)
+    {
+        uint32_t id, size;
+        memcpy(&id, &file[at], 4);
+        memcpy(&size, &file[at + 4], 4);
+        if (size > file.size() - at - 8)
+            break;
+        for (size_t sub = at + 8; id == CareerChunk && sub + 8 <= at + 8 + size;)
+        {
+            uint32_t subId, subSize;
+            memcpy(&subId, &file[sub], 4);
+            memcpy(&subSize, &file[sub + 4], 4);
+            if (subSize > at + 8 + size - sub - 8)
+                break;
+            for (size_t r = sub + 8; subId == CarUnlocksChunk && r + CarUnlockBytes <= sub + 8 + subSize;
+                 r += CarUnlockBytes)
+            {
+                uint32_t name;
+                memcpy(&name, &file[r], 4);
+                if (name == key)
+                    found.push_back(&file[r]);
+            }
+            sub += 8 + subSize;
+        }
+        at += 8 + size;
+    }
+    return found;
+}
+
+// The Corvette's career unlock events become the Impreza WRX STi's.
+bool corvetteWithImpreza(bin::Bytes* data, std::string* error)
+{
+    const std::vector<uint8_t*> corvette = carUnlocks(*data, "CORVETTEC5"), impreza = carUnlocks(*data, "IMPREZAWRX");
+    if (corvette.size() > impreza.size())
+    {
+        *error = "GlobalB has a career unlock of CORVETTEC5 without one of IMPREZAWRX";
+        return false;
+    }
+    // Bayview's Best 2.0.1: deviation (user decision, 8 Dec 2026): CORVETTEC5 unlocks as IMPREZAWRX, not at S5_URL_4
+    for (size_t i = 0; i < corvette.size(); ++i)
+        memcpy(corvette[i] + 4, impreza[i] + 4, CarUnlockBytes - 4);
     return true;
 }
 
@@ -359,10 +409,11 @@ bool Stage::writeGame(const std::string& path, const bin::Bytes& data, std::stri
     for (char& c : key)
         if (c == '\\')
             c = '/';
-    if (key != lower(GlobalB) || !m_install.options.stockCarTypes)
+    if (key != lower(GlobalB) || (!m_install.options.stockCarTypes && !m_install.options.corvetteWithImpreza))
         return write(path, data, error);
     bin::Bytes kept = data;
-    return keepStockCars(*m_install.base, &kept, error) && write(path, kept, error);
+    return (!m_install.options.stockCarTypes || keepStockCars(*m_install.base, &kept, error)) &&
+           (!m_install.options.corvetteWithImpreza || corvetteWithImpreza(&kept, error)) && write(path, kept, error);
 }
 
 bool Stage::copyToGame(const std::string& modPath, const std::string& gamePath, std::string* error)
@@ -552,7 +603,8 @@ bool Install::cars(std::string* error)
     m_hadCars = isFile(carsFile());
     if (m_hadCars && !readFile(carsFile(), &m_carsBefore, error))
         return false;
-    m_wroteCars = overlay::writeCars(overlay::modFolder(options.gameFolder, Name), chosenCars(options));
+    m_wroteCars = overlay::writeCars(overlay::modFolder(options.gameFolder, Name), chosenCars(options),
+                                     options.unlocked);
     if (!m_wroteCars)
         *error = "Cannot write " + carsFile() + ".";
     return m_wroteCars;
@@ -777,12 +829,16 @@ bool update(const Options& options, std::string* error)
     const bool any = bits != 0;
     if (any && bits != mods::bayviewInstalled(options.gameFolder))
         return install(options, error);
+    const std::string mods = options.gameFolder + "/" + overlay::ModsFolder;
+    const bool made = mkdir(mods.c_str(), 0777) == 0;
     if ((any && !otherOff(options.gameFolder, error)) || (options.fault && !options.fault("cars", error)) ||
-        !overlay::writeCars(overlay::modFolder(options.gameFolder, Name), chosenCars(options)))
+        !overlay::writeCars(overlay::modFolder(options.gameFolder, Name), chosenCars(options), options.unlocked))
     {
         if (error->empty())
             *error = "The chosen cars could not be saved in mods/bayview.ini.";
         pf::logError("bayview: %s", error->c_str());
+        if (made)
+            rmdir(mods.c_str());
         return false;
     }
     overlay::start(options.gameFolder);
@@ -806,6 +862,7 @@ bayview::Options chosen(const std::string& gameFolder, const Values& values)
     const int bits = bayviewChosen(gameFolder, values);
     for (int c = 0; c < bayview::CarCount; ++c)
         o.cars[c] = (bits >> c) & 1;
+    o.unlocked = bayviewUnlocked(gameFolder, values);
     return o;
 }
 

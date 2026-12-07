@@ -63,10 +63,10 @@ bool on(const std::string& folder);
 typedef std::set<std::string> Cars;
 // The stamped CARS/<car>/GEOMETRY.BIN, upper case.
 Cars stampCars(const Stamp& stamp);
-// The chosen cars; false with why when missing or damaged.
-bool readCars(const std::string& folder, Cars* cars, std::string* why);
+// The chosen cars and InitiallyUnlocked; false with why when missing or damaged.
+bool readCars(const std::string& folder, Cars* cars, std::string* why, bool* unlocked = nullptr);
 // Writes and checks them; false: the previous file is back.
-bool writeCars(const std::string& folder, const Cars& cars);
+bool writeCars(const std::string& folder, const Cars& cars, bool unlocked = false);
 
 struct Status
 {
@@ -78,6 +78,8 @@ struct Status
     bool complete = false;      // every stamped file has its size
     bool carsBad = false;       // a car set's chosen cars are missing, damaged or not the stamped ones
     bool outdated = false;      // a car set's complete stamp has another installer revision or conversion
+    bool carSet = false;        // a CAR_SET folder
+    bool unlocked = false;      // a car set's state file says InitiallyUnlocked = 1
     Stamp stamp;
     std::string reason;         // why it is off; empty when it can be on
     bool usable() const { return reason.empty(); }

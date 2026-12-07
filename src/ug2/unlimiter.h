@@ -25,6 +25,8 @@ const int StockUnlockedCount = 8;
 const uint32_t QuantPartIndex = 0x89d420, QuantPartIndexEnd = 0x89d424, PartCountPush = 0x5f04a4;
 const int StockPartLimit = 16000;
 const uint32_t CarLotBound = 0x513d1d;
+// The loaded career's GCarUnlocks: car hash, then the North America and rest-of-world events.
+const uint32_t CarUnlocks = 0x838438, CarUnlockCount = 0x83843c, CarUnlockSize = 0xc;
 
 // The performance config moved to .rdata padding (PATCHES in games/ug2.py).
 const uint32_t PerformanceConfig = 0x7e7400;
@@ -89,6 +91,8 @@ int carCount();
 // The per-car keys, as the mod reads them.
 bool canBeDrivenByAi(const std::string& carName);
 bool initiallyUnlocked(const std::string& carName);
+// After the GCareer chunk: unlocked car-set cars need no event.
+int careerLoaded();
 
 // One of the mod's ini files as its CIniReader reads it (case-sensitive), relative to the game folder.
 class ModIni

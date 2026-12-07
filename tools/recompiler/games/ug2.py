@@ -398,6 +398,53 @@ MOD_SWITCHES = [
     (0x62deb9, '0f85a7000000', 'e9a800000090', 'modrt::unlNoTireMask'),
     # NFSU2 Unlimiter 3.1.1.1337 [Init] Render LOD A brakes in game world: sete cl -> xor cl, cl; nop (ecx is 0 there)
     (0x62e01d, '0f94c1', '30c990', 'modrt::unlLodABrakes'),
+    # NFSU2 Car Sound Tuner 1.2.0.1337 (src/ug2/car_sound.cpp), always on: the car type to sound mapping 0x459240 at its
+    # one caller, CarPreSetup (the mod jumps away at its entry; nothing else points at it)
+    (0x4593bf, 'e87cfeffff', None, 'carsound::on', 'call native::carSoundMapping eax'),
+    # CarDataMapping 0x7F2230 (CarPreSetup 0x4593B0, EAXCar 0x479660), its ShiftPattern column (0x45C330, 0x45E670) and
+    # TurboDataSet column (0x45EB30)
+    (0x4594c7, '30227f00', '30227f00', 'carsound::on', 'value'),
+    (0x4796ad, '30227f00', '30227f00', 'carsound::on', 'value'),
+    (0x45c379, '34227f00', '34227f00', 'carsound::on', 'value'),
+    (0x45e6bf, '34227f00', '34227f00', 'carsound::on', 'value'),
+    (0x45eb9d, '38227f00', '38227f00', 'carsound::on', 'value'),
+    # EngineData 0x7F0DE0 (CarPreSetup, ResolveEngineBankLoading 0x463F60 x2, ConnectCar 0x4698D0 x2, LoadData 0x476BD0,
+    # 0x479660)
+    (0x4594db, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    (0x4642c3, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    (0x46431a, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    (0x469939, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    (0x469959, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    (0x476cd4, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    (0x4796a3, 'e00d7f00', 'e00d7f00', 'carsound::on', 'value'),
+    # DualGinsu 0x7F1AA8 (CarPreSetup), ShiftPatterns 0x7F2860 (0x45C330, 0x45E670), SweetnerDataSet 0x7F3040 (0x45E670,
+    # 0x45F6E0), TurboDataSet 0x7F3338 (0x45EB30)
+    (0x459509, 'a81a7f00', 'a81a7f00', 'carsound::on', 'value'),
+    (0x459526, 'a81a7f00', 'a81a7f00', 'carsound::on', 'value'),
+    (0x45c384, '60287f00', '60287f00', 'carsound::on', 'value'),
+    (0x45e6cb, '60287f00', '60287f00', 'carsound::on', 'value'),
+    (0x45e6e4, '40307f00', '40307f00', 'carsound::on', 'value'),
+    (0x45e6f1, '40307f00', '40307f00', 'carsound::on', 'value'),
+    (0x45f735, '40307f00', '40307f00', 'carsound::on', 'value'),
+    (0x45f743, '40307f00', '40307f00', 'carsound::on', 'value'),
+    (0x45eba7, '38337f00', '38337f00', 'carsound::on', 'value'),
+    # the sweetner id limit 43 -> 99 (0x45E670, 0x45F6E0) and the CarID clamp 60 -> 99 (0x461300, 0x4720D0, 0x4722B0,
+    # 0x47D920, 0x485130)
+    (0x45e6da, '2b', '2b', 'carsound::on', 'value'),
+    (0x45f72c, '2b', '2b', 'carsound::on', 'value'),
+    (0x46137c, '3c', '3c', 'carsound::on', 'value'),
+    (0x461380, '3c000000', '3c000000', 'carsound::on', 'value'),
+    (0x4721bb, '3c', '3c', 'carsound::on', 'value'),
+    (0x4721bf, '3c000000', '3c000000', 'carsound::on', 'value'),
+    (0x47239e, '3c', '3c', 'carsound::on', 'value'),
+    (0x4723a2, '3c000000', '3c000000', 'carsound::on', 'value'),
+    (0x47d9e8, '3c', '3c', 'carsound::on', 'value'),
+    (0x47d9ec, '3c000000', '3c000000', 'carsound::on', 'value'),
+    (0x4851d7, '3c', '3c', 'carsound::on', 'value'),
+    (0x4851db, '3c000000', '3c000000', 'carsound::on', 'value'),
+    # the ginsu load 0x465C80 asks the sound pool's largest free block for the accel and decel files: logged
+    (0x465d94, 'e8778bfdff', None, 'carsound::on', 'call native::carSoundPoolFree eax ecx edx reads edi'),
+    (0x465e35, 'e8d68afdff', None, 'carsound::on', 'call native::carSoundPoolFree eax ecx edx reads edi'),
     # NFSU2 Unlimiter 3.1.1.1337 [Misc] ExpandMemoryPools: ePolySlotPool 0x64000 -> 0xFA000 bytes (0x48CD60)
     (0x48cd62, '00400600', '00a00f00', 'modrt::unlExpandPools'),
     (0x48cd6c, '00400600', '00a00f00', 'modrt::unlExpandPools'),

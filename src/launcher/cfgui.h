@@ -156,6 +156,18 @@ public:
         uint64_t space = 0;             // free bytes needed
     };
     virtual Offer offer(int id) { (void)id; return Offer(); }
+    // A shared component's files the feature's mod needs (id; -1: what Save installs or keeps on), fetched first by
+    // their own pop-up; needed false: none is missing.
+    struct Prerequisite
+    {
+        bool needed = false;
+        std::string name;               // credited in its pop-ups
+        std::string from;               // its host; empty: the internet
+        Offer offer;
+    };
+    virtual Prerequisite prerequisite(int id) { (void)id; return Prerequisite(); }
+    // Starts the last prerequisite's download as start does.
+    virtual bool startPrerequisite(std::string* error) { *error = "Nothing to download."; return false; }
     // Takes the lock, checks space, starts; false: *error set.
     virtual bool start(int id, std::string* error) = 0;
     // A feature whose files Save must install first; -1: none.
@@ -213,6 +225,7 @@ public:
     // Null: every switch just toggles, as before.
     void setModFiles(ModFiles* files) { m_files = files; }
     std::string popupText() const;                          // the download screens' message, else empty
+    std::string componentText() const;                      // the component pop-up's
     std::vector<std::string> popupLines(const Font& font) const;    // as drawn, at most MaxPopupLines of them
     std::string progressText() const;                       // below the progress bar
     float progressFraction() const { return m_progress.fraction; }
@@ -290,6 +303,8 @@ private:
     void drawPopupFrame(Painter& p, const std::vector<std::string>& lines, bool choices) const;
     void drawProgress(Painter& p) const;
     void endDownload(bool installed);
+    // After a feature switched on: its own download, if it needs one.
+    void afterSwitch(int modIndex);
     void revertGroup();
     void sendValues();
 
@@ -337,6 +352,11 @@ private:
     bool m_forSave = false;             // the download Save asked for; its work follows
     ModFiles::Progress m_progress;
     ModFiles::Offer m_offer;            // the download pop-up's
+    ModFiles::Prerequisite m_prerequisite;  // the component the pop-ups are for while m_component
+    bool m_component = false;
+    bool m_askComponent = false;        // the switch asked for a component's files this update
+    int m_afterComponent = -1;          // then: the switched mod's index, or -2 for Save
+    bool m_resume = false;              // the error pop-up's OK carries on with m_afterComponent
     std::string m_error;
 };
 

@@ -32,6 +32,8 @@
 #include "language.h"
 #include "overlay.h"
 #include "unlimiter.h"
+#include "native/unlimiter_strings.h"
+#include "car_sound.h"
 #include "game_folder.h"
 
 #include <lib/file.h>
@@ -332,6 +334,8 @@ int main(int argc, char** argv)
         ug2::modrt::applyPatches(win32::g_guestBase);
         ug2::unlimiter::configure(f.game, (new win32::MemMap(ug2::unlimiter::TableBytes))->getBlockStart(),
                                   ug2::modrt::unlExtraCustomization);
+        ug2::unlimiter::strings::install(app);
+        ug2::carsound::configure(f.game, (new win32::MemMap(ug2::carsound::blockBytes()))->getBlockStart());
         ug2::mixer::configure(app);
         ug2::cull::configure(app);
         ug2::mixstats::configure(app);

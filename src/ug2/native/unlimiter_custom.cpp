@@ -1,6 +1,7 @@
 // NFSU2 Unlimiter 3.1.1.1337 [Main] EnableExtraCustomization: its call switches and caves (MOD_SWITCHES, games/ug2.py).
 
 #include "unlimiter_guest.h"
+#include "unlimiter_icons.h"
 #include "../mods_runtime.h"
 
 namespace ug2
@@ -91,6 +92,9 @@ float asFloat(reg32 value)
 void unlimiterBodyShop(win32::WinApplication* app, x86::CPU& cpu)
 {
     const reg32 screen = cpu.ecx, package = rc::ld32(screen + 4);
+    // NFSU2 Unlimiter 3.1.1.1337 Body Shop icons: FrontB's added textures, before the categories name them
+    unlimiter::icons::load(app, cpu);
+    cpu.ecx = screen;
     int type = 0;
     if (!tuningCarType(app, cpu, &type))
         return;

@@ -51,6 +51,14 @@ public:
 };
 
 const uint32_t Dxt3 = 0x33545844;       // "DXT3": explicit alpha, a format the Direct3D layer takes
+const uint32_t IconClassKey = 0x6B6D3253;
+
+// A FrontB icon record from its size fields on (VISUAL_PART_SPOILER's): format, render order 7, blending.
+const uint8_t IconRecordTail[50] = {
+    0x24, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x07, 0x00, 0x00, 0x00, 0x02, 0x02, 0x00, 0x00, 0x01, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+};
 
 }
 
@@ -60,6 +68,93 @@ uint32_t nameHash(const char* name)
     for (; *name; ++name)
         hash = uint8_t(*name) + 33 * hash;
     return hash;
+}
+
+int log2of(int v);
+
+std::vector<uint8_t> buildIconPack(const char* packName, std::vector<Picture> pictures)
+{
+    std::sort(pictures.begin(), pictures.end(),
+              [](const Picture& a, const Picture& b) { return nameHash(a.name.c_str()) < nameHash(b.name.c_str()); });
+    const std::string name = std::string(packName).substr(0, 0x1B);
+    const uint32_t packHash = nameHash(name.c_str());
+    std::vector<uint32_t> offsets;
+    size_t at = 0;
+    for (const Picture& p : pictures)
+    {
+        offsets.push_back(uint32_t(at));
+        at = (at + p.dxt3.size() + 0x7F) & ~size_t(0x7F);
+    }
+    Writer w;
+    const size_t capsule = w.begin(0xB3300000);
+    w.align(0x40);
+    const size_t info = w.begin(0xB3310000);
+    size_t chunk = w.begin(0x33310001);
+    w.put32(4);
+    w.text(name, 0x1C);
+    w.text(name, 0x40);
+    w.put32(packHash);
+    w.fill(0, 24);
+    w.end(chunk);
+    chunk = w.begin(0x33310002);
+    for (const Picture& p : pictures)
+    {
+        w.put32(nameHash(p.name.c_str()));
+        w.put32(0);
+    }
+    w.end(chunk);
+    chunk = w.begin(0x33310004);
+    for (size_t i = 0; i < pictures.size(); ++i)
+    {
+        const Picture& p = pictures[i];
+        w.fill(0, 12);
+        w.text(p.name, 24);
+        w.put32(nameHash(p.name.c_str()));
+        w.put32(IconClassKey);
+        w.put32(0);
+        w.put32(offsets[i]);
+        w.put32(0);
+        w.put32(uint32_t(p.dxt3.size()));
+        w.put32(0);
+        w.put32(uint32_t(p.dxt3.size()));
+        w.put16(uint16_t(p.width));
+        w.put16(uint16_t(p.height));
+        w.put8(uint8_t(log2of(p.width)));
+        w.put8(uint8_t(log2of(p.height)));
+        w.putBytes(IconRecordTail, sizeof(IconRecordTail));
+    }
+    w.end(chunk);
+    chunk = w.begin(0x33310005);
+    for (size_t i = 0; i < pictures.size(); ++i)
+    {
+        const uint32_t format[8] = { 0, 0, 1, 5, 2, Dxt3, 0, 0 };
+        w.putBytes(format, sizeof(format));
+    }
+    w.end(chunk);
+    w.end(info);
+    w.align(0x80);
+    const size_t pixels = w.begin(0xB3320000);
+    chunk = w.begin(0x33320001);
+    w.put32(0);
+    w.put32(0);
+    w.put32(1);
+    w.put32(packHash);
+    w.put32(0);
+    w.put32(0);
+    w.end(chunk);
+    w.align(0x80);
+    chunk = w.begin(0x33320002);
+    w.fill(0x11, 0x78);
+    const size_t first = w.data.size();
+    for (size_t i = 0; i < pictures.size(); ++i)
+    {
+        w.fill(0, first + offsets[i] - w.data.size());
+        w.putBytes(pictures[i].dxt3.data(), pictures[i].dxt3.size());
+    }
+    w.end(chunk);
+    w.end(pixels);
+    w.end(capsule);
+    return std::move(w.data);
 }
 
 int log2of(int v)

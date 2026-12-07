@@ -271,6 +271,7 @@ const Setting s_table[] =
     BOOL("native_shadow", Developer, 0, "Compare native functions against their translated originals.", SHADOWBUILD),
     INT("native_shadow_rate", Developer, 8, 1, 1000, 1, "Compare every Nth call.", SHADOWBUILD),
     BOOL("phys_native_check", Developer, 0, "Check the native physics against the translated code.", 0),
+    BOOL("dev_cull_check", Developer, 0, "Check the scenery walk's own cull tests against the calls they replace.", DT),
     NATIVE("material_native", "material setup"),
     NATIVE_ALWAYS("matrix4_native", "4x4 matrix maths"),
     NATIVE("box_cull_native", "box culling"),

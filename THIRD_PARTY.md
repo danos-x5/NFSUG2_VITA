@@ -130,7 +130,19 @@ and `PATCHES`, `MOD_SWITCHES` and `NATIVE_OVERRIDES` in `tools/recompiler/games/
 [NFSU2 Unlimiter](https://github.com/nlgxzef/NFSU2Unlimiter) 3.1.1.1337 by nlgxzef, whose repository states no licence.
 They are reimplemented from its behaviour and contain none of its code; the 170 values of its car slot to unlockable
 table (`unlimiter::Unlockables`) are its data. The files it reads (`scripts/NFSU2UnlimiterSettings.ini`,
-`scripts/UnlimiterData/<car>.ini`, `_General.ini`, `_RimBrands.ini`, `_FNGFixes.ini`) keep its layout.
+`scripts/UnlimiterData/<car>.ini`, `_General.ini`, `_RimBrands.ini`, `_FNGFixes.ini`) keep its layout. Its 20
+language strings (`src/ug2/native/unlimiter_strings.cpp`) are the texts of its release's Binary step. Its Body Shop
+icons are not in this repository: they are read from the player's own download of its release zip (from GitHub, before
+a mod that needs it installs) or a hand-placed copy.
+
+## NFSU2 Car Sound Tuner
+
+The always-on car sound tables and car type to sound mapping (`src/ug2/car_sound.cpp`, `src/ug2/native/car_sound.cpp`
+and `MOD_SWITCHES` in `tools/recompiler/games/ug2.py`) follow the behaviour of
+[NFSU2 Car Sound Tuner](https://github.com/nlgxzef/NFSU2CarSoundTuner) 1.2.0.1337 by nlgxzef, whose repository states no
+licence. They are reimplemented from its behaviour and the game's own code and contain none of its code or text. The
+files it reads (`scripts/CarSoundData/<table>/NN.ini`, `scripts/CarSoundData/CarTypeMapping/<car>.ini`) keep its
+layout. The engine file converter (`src/mods/car_sound_tuner/install/`) is the port's own.
 
 ## NFSU/NFSU2 Visual Reputation Remover
 

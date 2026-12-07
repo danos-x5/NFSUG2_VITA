@@ -20,6 +20,7 @@
 #include "extra_options/extra_options.def"
 #include "no_visual_rep/no_visual_rep.def"
 #include "unlimiter/unlimiter.def"
+#include "car_sound_tuner/car_sound_tuner.def"
 #include "bayview/bayview.def"
 
 #undef MOD

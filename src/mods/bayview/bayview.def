@@ -1,8 +1,6 @@
-CAR_SET(bayview, 1)             // raised when the installed bytes change
-#ifdef DEV_SETTINGS
+CAR_SET(bayview, 2)             // raised when the installed bytes change
 MOD(BayviewsBest)
 TAB_SETTING(BayviewGs300)
 TAB_SETTING(BayviewCivic)
 TAB_SETTING(BayviewFx45)
 TAB_SETTING(BayviewCorvette)
-#endif

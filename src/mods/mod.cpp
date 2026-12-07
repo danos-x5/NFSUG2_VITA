@@ -70,6 +70,11 @@ size_t Download::fileCount() const
     return count;
 }
 
+bool Mod::neededBy(const Mod*, const std::string&) const
+{
+    return false;
+}
+
 bool Mod::downloadable() const
 {
     if (download.archives.empty())

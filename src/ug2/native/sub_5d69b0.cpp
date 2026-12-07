@@ -8,6 +8,9 @@
 #include <platform/cached.h>
 #include <platform/config.h>
 #include <scenery.h>
+#ifdef DEV_TOOLS
+#include "../../dev/cull_check.h"
+#endif
 
 #if defined(__ARM_NEON) && !defined(NFSU_FPU_DOUBLE)
 #include <arm_neon.h>
@@ -125,6 +128,14 @@ void body(win32::WinApplication* app, x86::CPU& cpu)
             if (kept && inlineBox)
             {
                 state = x86::reg8(frustum.test(boxcull::load3(rc::host(node)), boxcull::load3(rc::host(node + 0xc))) >> 3);
+#ifdef DEV_TOOLS
+                if (cullcheck::on())
+                {
+                    const x86::reg8 called = testNode();
+                    cullcheck::note(cullcheck::NodeBox, state, called);
+                    state = called;
+                }
+#endif
             }
             else
 #endif
@@ -165,6 +176,14 @@ void body(win32::WinApplication* app, x86::CPU& cpu)
                     if (!gate.skips(inst))
                         scenery_cull::drawInstance(app, cpu, frame - 0x10, section, view, x86::reg32(child), inst, state,
                                                    direct.mayHide, planes);
+#ifdef DEV_TOOLS
+                    else if (cullcheck::on())
+                    {
+                        const x86::reg32 cursor = rc::ld32(view + 0x4c), matrices = rc::ld32(0x82da5c);
+                        callInstance(child);
+                        cullcheck::note(cullcheck::Skip, 1, rc::ld32(view + 0x4c) == cursor && rc::ld32(0x82da5c) == matrices);
+                    }
+#endif
                 }
                 ++i;
                 count = int16_t(rc::ld16(node + 0x18));

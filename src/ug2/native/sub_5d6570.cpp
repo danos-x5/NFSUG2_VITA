@@ -10,6 +10,7 @@
 #include <scenery.h>
 #include <visibility.h>
 #ifdef DEV_TOOLS
+#include "../../dev/cull_check.h"
 #include "../../dev/draw_objects.h"
 #endif
 
@@ -25,6 +26,9 @@ namespace ug2
 
 void sub_5d6570_guest(win32::WinApplication* app, x86::CPU& cpu);
 void sub_5bc300(win32::WinApplication* app, x86::CPU& cpu);
+#ifdef DEV_TOOLS
+void sub_5d64d0(win32::WinApplication* app, x86::CPU& cpu);
+#endif
 void sub_5d6240(win32::WinApplication* app, x86::CPU& cpu);
 void sub_613540(win32::WinApplication* app, x86::CPU& cpu);
 void sub_43c990(win32::WinApplication* app, x86::CPU& cpu);
@@ -129,6 +133,14 @@ void draw(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 entry, x86::reg3
         else
         {
             state = testBox(*frustum, inst);
+#ifdef DEV_TOOLS
+            if (cullcheck::on())
+            {
+                const x86::reg32 called = call();
+                cullcheck::note(cullcheck::InstanceBox, state, called);
+                state = called;
+            }
+#endif
         }
         rc::st32(entry + 0xc, state);
         if (state == 0)
@@ -139,6 +151,18 @@ void draw(win32::WinApplication* app, x86::CPU& cpu, x86::reg32 entry, x86::reg3
     x86::reg64 wide;
     spherePixels(ci, inst + 0x20, radius, wide);
     int32_t px = int32_t(x86::reg32(wide));
+#ifdef DEV_TOOLS
+    if (cullcheck::on())
+    {
+        rc::stf32(frame - 0x4, radius);
+        rc::st32(frame - 0x8, inst + 0x20);
+        rc::st32(frame - 0xc, ci);
+        cpu.esp = frame - 0x10;
+        ug2::sub_5d64d0(app, cpu);
+        cullcheck::note(cullcheck::Pixels, x86::reg32(px), cpu.eax);
+        px = int32_t(cpu.eax);
+    }
+#endif
     if (px <= 1)
         return leave();
     if (precullHidden)

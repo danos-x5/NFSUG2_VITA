@@ -70,6 +70,8 @@ double codeDefault(const Setting& s);
 
 // A car set's installer revision; 0: another mod folder.
 int carSetRevision(const std::string& folder);
+// The file conversion a car set's stamp must record.
+std::string carSetConversion();
 
 }}
 

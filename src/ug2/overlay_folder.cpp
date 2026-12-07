@@ -148,6 +148,12 @@ bool isCarSet(const std::string& folder)
     return carSetRevision(folder) != 0;
 }
 
+// Another installer revision or file conversion than this build's.
+bool outdatedCarSet(const std::string& folder, const Stamp& stamp)
+{
+    return stamp.revision != carSetRevision(folder) || stamp.convert != modreq::carSetConversion();
+}
+
 std::string joinCars(const Cars& cars)
 {
     std::string text;
@@ -192,11 +198,14 @@ bool carsOn(const std::string& folder, const Stamp& stamp, std::string* why, boo
     const Cars installed = stampCars(stamp);
     if (!wrong && chosen.empty())
         text = "no car is chosen (" + folder + CarsSuffix + ")";
-    else if (stamp.revision != carSetRevision(folder))
+    else if (outdatedCarSet(folder, stamp))
     {
-        text = "installed by another installer revision (" + std::to_string(stamp.revision) + ", this build's is " +
-               std::to_string(carSetRevision(folder)) + "); Save with a car on rebuilds it" +
-               (text.empty() ? "" : "; " + text);
+        text = (stamp.revision != carSetRevision(folder)
+                    ? "installed by another installer revision (" + std::to_string(stamp.revision) + ", this build's is " +
+                          std::to_string(carSetRevision(folder)) + ")"
+                    : "installed with another file conversion (\"" + stamp.convert + "\", this build's is \"" +
+                          modreq::carSetConversion() + "\")") +
+               "; Save with a car on rebuilds it" + (text.empty() ? "" : "; " + text);
         wrong = true;
     }
     else if (!wrong && chosen != installed)
@@ -283,6 +292,12 @@ bool parseStamp(const std::string& text, Stamp* out, std::string* error)
                 return fail(error, number, "expected \"revision <number>\"");
             stamp.revision = int(revision);
         }
+        else if (word == "convert" && stamp.files.empty() && stamp.convert.empty())
+        {
+            if (rest.empty())
+                return fail(error, number, "expected \"convert <conversion>\"");
+            stamp.convert = rest;
+        }
         else
         {
             StampEntry entry;
@@ -307,6 +322,8 @@ std::string formatStamp(const Stamp& stamp)
     std::string text = "mod " + stamp.name + " " + stamp.version + "\nzip " + stamp.zip + "\n";
     if (stamp.revision)
         text += "revision " + std::to_string(stamp.revision) + "\n";
+    if (!stamp.convert.empty())
+        text += "convert " + stamp.convert + "\n";
     for (const StampEntry& entry : stamp.files)
         text += "file " + entry.path + " " + std::to_string(entry.size) + "\n";
     return text;
@@ -499,7 +516,7 @@ Status status(const std::string& gameFolder, const std::string& name)
         s.reason = why;
     else if (isCarSet(folder))
         carsOn(folder, s.stamp, &s.reason, &s.carsBad);
-    s.outdated = s.complete && isCarSet(folder) && s.stamp.revision != carSetRevision(folder);
+    s.outdated = s.complete && isCarSet(folder) && outdatedCarSet(folder, s.stamp);
     return s;
 }
 

@@ -1,8 +1,7 @@
 #ifndef MODS_BAYVIEW_H_
 #define MODS_BAYVIEW_H_
 
-// Bayview's Best Car Pack 2.0.1 as the launcher knows it: developer settings only; its four switches are the cars in
-// mods/bayview.ini.
+// Bayview's Best Car Pack 2.0.1 as the launcher knows it; its four switches are the cars in mods/bayview.ini.
 
 #include "../mod.h"
 

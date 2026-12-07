@@ -620,7 +620,11 @@ std::string ModDownloads::savedValue(int id)
 
 ModDownloads::Zips ModDownloads::findZips(int id) const
 {
-    const mods::Download& download = mods::source(mods::get(mods::Id(id)).source).download;
+    return findZips(mods::source(mods::get(mods::Id(id)).source).download);
+}
+
+ModDownloads::Zips ModDownloads::findZips(const mods::Download& download) const
+{
     Zips zips;
     for (size_t i = 0; i < download.archives.size(); ++i)
     {
@@ -716,6 +720,104 @@ bool ModDownloads::start(int id, std::string* error)
         pf::logInfo("mods: %s the files for %s from %s%s (%llu bytes)", m_job->zips[i] ? "unpacking" : "fetching", source.mod,
                     m_job->zips[i] ? "the player's " : "",
                     m_job->zips[i] ? m_job->zips[i]->name().c_str() : a.url.c_str(), (unsigned long long)a.bytes);
+    }
+    return launch(m_job, error);
+}
+
+const mods::Mod* ModDownloads::component(const mods::Mod* by) const
+{
+    for (int s = 0; s < mods::SourceCount; ++s)
+    {
+        const mods::Mod& c = mods::source(mods::SourceId(s));
+        if (&c == by || !c.downloadable() || c.status(m_options.gameFolder, mods::Check::Quick) == mods::Status::Ready)
+            continue;
+        bool needed = c.neededBy(by, m_options.gameFolder);
+        for (const auto& v : m_values)
+            needed = needed || (!by && !v.second.empty() && atof(v.second.c_str()) != 0 &&
+                                c.neededBy(&mods::source(mods::get(mods::Id(v.first)).source), m_options.gameFolder));
+        if (needed)
+            return &c;
+    }
+    return nullptr;
+}
+
+cfgui::ModFiles::Prerequisite ModDownloads::prerequisite(int id)
+{
+    Prerequisite p;
+    m_component = component(id >= 0 ? &mods::source(mods::get(mods::Id(id)).source) : nullptr);
+    if (!m_component)
+        return p;
+    const mods::Download& d = m_component->download;
+    p.needed = true;
+    p.name = (d.name.empty() ? std::string(m_component->mod) : d.name) + (d.version.empty() ? "" : " " + d.version) +
+             (d.author.empty() ? "" : " by " + d.author);
+    p.from = d.from;
+    m_componentZips = findZips(d);
+    p.offer.folder = PlayerZip::shownFolder(m_options.gameFolder);
+    p.offer.space = d.spaceNeeded();
+    std::string found, missing;
+    bool accepted = true;
+    for (size_t i = 0; i < m_componentZips.size(); ++i)
+    {
+        const PlayerZip* zip = usable(m_componentZips[i]);
+        std::string& names = zip ? found : missing;
+        names += (names.empty() ? "" : " and ") + (zip ? zip->name() : d.archives[i].fileName());
+        accepted = accepted && PlayerZip::accepts(d.archives[i]);
+        p.offer.space -= zip ? d.archives[i].bytes : 0;
+        if (!zip && !m_componentZips[i].empty() && p.offer.problem.empty())
+            p.offer.problem = m_componentZips[i][0]->name() + " in " + p.offer.folder + " " + m_componentZips[i][0]->problem();
+    }
+    p.offer.fromZip = missing.empty() && !found.empty();
+    p.offer.zip = !accepted ? std::string() : p.offer.fromZip ? found : missing;
+    return p;
+}
+
+bool ModDownloads::startPrerequisite(std::string* error)
+{
+    if (m_job || !m_component)
+    {
+        *error = "The files cannot be downloaded.";
+        return false;
+    }
+    const mods::Mod& c = *m_component;
+    if (m_options.lock)
+        m_options.lock->take();
+    uint64_t needed = c.download.spaceNeeded(), free = 0;
+    for (size_t i = 0; i < m_componentZips.size(); ++i)
+        needed -= usable(m_componentZips[i]) ? c.download.archives[i].bytes : 0;
+    if (m_options.freeSpace && m_options.freeSpace(m_options.gameFolder, &free) && free < needed)
+    {
+        *error = "Not enough free space: " + wholeMegabytes(needed) + " needed, " + std::to_string(free / Megabyte) +
+                 " MB free.";
+        pf::logError("mods: %s: %s", c.mod, error->c_str());
+        if (m_options.lock)
+            m_options.lock->release();
+        return false;
+    }
+    m_job = new Job;
+    m_job->gameFolder = m_options.gameFolder;
+    m_job->caFile = m_options.caFile;
+    m_job->plainHttp = m_options.plainHttp;
+    m_job->name = c.mod;
+    m_job->download = c.download;
+    m_job->builder = &c;
+    m_job->values = m_values;
+    m_job->maxDepth = m_options.maxFolderDepth - folderDepth(m_options.gameFolder);
+    m_job->found = std::move(m_componentZips);
+    m_componentZips.clear();
+    for (const auto& candidates : m_job->found)
+        m_job->zips.push_back(usable(candidates));
+    m_job->fault = m_options.fault;
+    for (size_t i = 0; i < m_job->zips.size(); ++i)
+    {
+        if (m_job->zips[i] && !m_job->source.load())
+            m_job->source = m_job->zips[i];
+        if (m_job->zips[i])
+            m_job->phase = int(Phase::Check);
+        pf::logInfo("mods: %s the files for %s from %s%s (%llu bytes)", m_job->zips[i] ? "unpacking" : "fetching", c.mod,
+                    m_job->zips[i] ? "the player's " : "",
+                    m_job->zips[i] ? m_job->zips[i]->name().c_str() : c.download.archives[i].url.c_str(),
+                    (unsigned long long)c.download.archives[i].bytes);
     }
     return launch(m_job, error);
 }

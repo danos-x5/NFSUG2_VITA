@@ -1,6 +1,7 @@
 // IceSelectionScreen::Setup 0x5593E0 (thiscall): NFSU2 Unlimiter's IceSelectionScreen_Setup with EnableExtraCustomization.
 
 #include "unlimiter_guest.h"
+#include "unlimiter_icons.h"
 #include "../mods_runtime.h"
 
 namespace ug2
@@ -272,6 +273,10 @@ void sub_5593e0(win32::WinApplication* app, x86::CPU& cpu)
         sub_5593e0_guest(app, cpu);
         return;
     }
+    // NFSU2 Unlimiter 3.1.1.1337 Body Shop icons: VISUAL_PART_LICENSE_PLATES among them
+    const x86::reg32 self = cpu.ecx;
+    unlimiter::icons::load(app, cpu);
+    cpu.ecx = self;
     // NFSU2 Unlimiter 3.1.1.1337 [Main] EnableExtraCustomization: IceSelectionScreen_Setup
     if (Setup(app, cpu).run())
         cpu.esp += 4;

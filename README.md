@@ -123,6 +123,7 @@ The settings files are under the game folder, `ux0:data/NeedForSpeedUnderground2
 | ExtraOptions 5.1.0.1340 by ExOpts Team: EU Car Content | `scripts/NFSU2ExtraOptionsSettings.ini`, `UnlockRegionalCars = 1` in `[Gameplay]` | `CARS/CORSA` and `CARS/PEUGOT106`, each with `GEOMETRY.BIN`, `TEXTURES.BIN`, `VINYLS.BIN` and `PARTS_ANIMATIONS.bin`, copied from a European PC copy of the game; switching it on offers to download them from MediaFire, via nfsmods.xyz (119 MB free space), or unpacks your own `Regional US and EU Cars.zip` (below) |
 | ExtraOptions 5.1.0.1340 by ExOpts Team: the options below | the same file, `[LapControllers]` `Minimum`, `Maximum`; `[Drift]` `MaximumMultiplier`, `PlusSign`, `ShowWithoutMultiplying`, `HideNiftyDriftMessages`; `[Menu]` `ShowOutrun`, `ShowSubs`, `ShowSpecialVinyls`, `AnyTrackInAnyRaceMode`, `FreeRunTrackSelect`, `OutrunTrackSelect`; `[Gameplay]` `EnableHiddenCameraModes`, `RemoveRaceBarriers`, `RemoveLockedAreaBarriers`, `ShowPercentOn1LapRaces`, `StartingCash`, `UnlockAllThings`, `NeonBrightness` | nothing more |
 | NFSU/NFSU2 Visual Reputation Remover 1.1 by thelink2012: Visual Rating Removal | `scripts/NFSU2VitaNoVisualRep.ini`, `RemoveVisualRep = 1` in `[NFSU2]`; the mod has no settings file, so the port's own | nothing more |
+| Bayview's Best Car Pack 2.0.1 by moses: Lexus GS300, Honda Civic Si (EG6), Infiniti FX45, Chevrolet Corvette (C5), a switch each | `mods/bayview.ini` (the chosen cars); the launcher installs them into `mods/bayview` on Save | switching the first car on offers to download the pack from MediaFire, via nfsmods.xyz, or unpacks your own `Bayview's_Best_Car_Pack_v2.0.1.zip` (below); NFSU2 Unlimiter's Body Shop icons download in their own step first |
 
 To install without the launcher's download, put the zip in `mods/downloads/` in the game folder
 (`ux0:data/NeedForSpeedUnderground2/mods/downloads/`, or `ux0:data/NFSU2/mods/downloads/`) and switch the mod on. Make the
@@ -130,7 +131,8 @@ folder yourself; the launcher only reads it and never changes or deletes anythin
 one (nfsmods.xyz's own zips hold only a link), under its exact name, upper or lower case:
 
 - EU Car Content: `Regional US and EU Cars.zip` or `Regional_US_and_EU_Cars.zip` (73 MB; the pack has no version).
-- Development builds, Bayview's Best Car Pack 2.0.1 by moses: `Bayview's_Best_Car_Pack_v2.0.1.zip` (72 MB).
+- Bayview's Best Car Pack 2.0.1 by moses: `Bayview's_Best_Car_Pack_v2.0.1.zip` (72 MB).
+- NFSU2 Unlimiter 3.1.1.1337 by nlgxzef (its Body Shop icons, for mods that use it): `NFSU2.Unlimiter.v3.3.1.1337.zip`, the GitHub release (1.3 MB).
 
 NFSU2 Unlimiter 3.1.1.1337 by nlgxzef has nothing on the Mods tab: its switches come only from a mod package's
 settings file or one placed by hand as `scripts/NFSU2UnlimiterSettings.ini`. The game reads that file as the PC does,
@@ -138,7 +140,9 @@ and a key missing from it leaves the game as it is:
 
 - `EnableExtraCustomization` in `[Main]` needs `scripts/UnlimiterData/_General.ini` and the cars' `<car>.ini`
   (`[BodyShop]`, `[Specialties]`), `_RimBrands.ini` for the rim brands, and car parts named as `_General.ini`
-  describes. With it on, Extra Options' `NeonBrightness` has no effect (Unlimiter draws all neon at the game's
+  describes. Its Body Shop icons come from its release zip (NFSU2 Unlimiter 3.1.1.1337 by nlgxzef, from
+  GitHub), downloaded in their own step before any mod that brings `UnlimiterData`, or from
+  `scripts/UnlimiterData/FrontEndTextures/*.dds` placed by hand. With it on, Extra Options' `NeonBrightness` has no effect (Unlimiter draws all neon at the game's
   brightness).
 - `DisappearingWheelsFix` in `[Fixes]` draws every part cull zone of every car, so open-wheel add-on cars keep their
   wheels (more draws).
@@ -162,6 +166,10 @@ its four per-car render settings, `LinkLicensePlateToTrunk`, `ShowTrunkUnderInFE
 and `HasSunroof` in `[CarRenderInfo]` of `scripts/UnlimiterData/<car>.ini`: a car without the file or the key keeps the game's own value.
 While `scripts/NFSU2UnlimiterSettings.ini` is in the game folder, whatever it says, cars also get Unlimiter's two render
 changes, as on the PC: no tire mask, and LOD A brakes in the game world.
+NFSU2 Car Sound Tuner 1.2.0.1337 is always on too: added cars get their own engine, gear and turbo sounds from
+`scripts/CarSoundData`, as the PC mod reads it; without those files the game's sounds are unchanged. Ids outside 0 to 99
+keep the game's values (the PC mod reads past its tables). Car packs' engine files larger than the game's are
+resampled to 32 kHz and cut to 150 grains when installed.
 Headlights can be bound in Options > Controls > Customize: each press switches the lights off, to low beam and to high
 beam. It is on D-pad down in Control Types 2 to 4; Type 1 has none by default.
 

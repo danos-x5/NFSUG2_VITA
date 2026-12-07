@@ -5,6 +5,8 @@
 #include "bayview.h"
 #include "mods_edit.h"
 #include "../unlimiter/unlimiter.h"
+#include "../car_sound_tuner/car_sound_tuner.h"
+#include "../car_sound_tuner/install/gin.h"
 #include "binary/endscript.h"
 #include "binary/lz.h"
 #include <overlay.h>
@@ -371,6 +373,27 @@ bool Stage::copyToGame(const std::string& modPath, const std::string& gamePath, 
         *error = "the endscript copies " + modPath + ", which is not a checked file of the mod";
         return false;
     }
+    if (gamePath.size() > 4 && lower(gamePath.substr(gamePath.size() - 4)) == ".gin")
+    {
+        bin::Bytes original, converted;
+        carsound::gin::Report report;
+        std::string why;
+        if (!readFile(m_install.options.modRoot + "/" + from->path, &original, error))
+            return false;
+        // NFSU2 Car Sound Tuner 1.2.0.1337: deviation (user, 5 Dec 2026): above-limit engine files converted, kept data has the original
+        if (carsound::gin::convertFile(original, &converted, &report, &why))
+        {
+            pf::logInfo("bayview: %s converted (%s): %u Hz, %d grains, %u samples, %u bytes -> %u Hz, %d grains, "
+                        "%u samples, %u bytes%s", gamePath.c_str(), carsound::ginConversion().c_str(),
+                        report.rateBefore, report.grainsBefore, unsigned(report.samplesBefore),
+                        unsigned(report.bytesBefore), report.rateAfter, report.grainsAfter,
+                        unsigned(report.samplesAfter), unsigned(report.bytesAfter),
+                        report.withinLimits ? "" : "; still above a stock limit");
+            return write(gamePath, converted, error);
+        }
+        if (!why.empty())
+            pf::logError("bayview: %s copied as it is: %s", gamePath.c_str(), why.c_str());
+    }
     const std::string stored = place(gamePath, error);
     if (stored.empty())
         return false;
@@ -622,6 +645,7 @@ bool Install::run(std::string* error)
         stamp.name = Name;
         stamp.version = Version;
         stamp.revision = modreq::carSetRevision(Name);
+        stamp.convert = carsound::ginConversion();
         stamp.zip = options.zipSha256.empty() ? "-" : options.zipSha256;
         stamp.files = stage.files;
         ok = step("stamp", error);

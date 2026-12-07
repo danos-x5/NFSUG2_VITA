@@ -14,6 +14,18 @@ const char* const FngFixesFile = "scripts/UnlimiterData/_FNGFixes.ini";
 const char* const GeneralFile = "scripts/UnlimiterData/_General.ini";
 const char* const RimBrandsFile = "scripts/UnlimiterData/_RimBrands.ini";
 
+// The Body Shop icons its release's Binary step adds to FrontB: the release zip's copy, kept as downloaded data, or a
+// hand-placed one (each folder relative to the game folder, then IconFolder + name + ".dds").
+const char* const DataFolder = "mods/unlimiter.data";
+const char* const HandPlacedFolder = "scripts/UnlimiterData/";
+const char* const IconFolder = "FrontEndTextures/";
+const int IconCount = 10;
+const char* const Icons[IconCount] = {
+    "VISUAL_PART_FRONT_FENDER", "VISUAL_PART_ROOF", "VISUAL_PART_TRUNK", "VISUAL_PART_CABIN",
+    "VISUAL_PART_ATTACHMENT1", "VISUAL_PART_ATTACHMENT2", "VISUAL_PART_ATTACHMENT3", "VISUAL_PART_ATTACHMENT4",
+    "VISUAL_PART_ATTACHMENT5", "VISUAL_PART_LICENSE_PLATES",
+};
+
 const char* const MainSection = "Main";
 const char* const ExtraCustomizationKey = "EnableExtraCustomization";
 

@@ -159,6 +159,9 @@ public:
     std::string installedPath(const std::string& gameFolder, const FileLocation& file) const;
     // Whether every listed file is there; only reads.
     virtual Status status(const std::string& gameFolder, Check check) const;
+    // A shared component without a Mods-tab row: whether its files are needed by what another mod brings (by), or
+    // with by null by what the game folder has on.
+    virtual bool neededBy(const Mod* by, const std::string& gameFolder) const;
 
     // Its settings file, or what stands for it.
     virtual pf::TextFile settingsFile(const std::string& gameFolder) const;

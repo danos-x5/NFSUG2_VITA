@@ -56,9 +56,9 @@ Feature car(Id id, const BayviewCar& setting)
              "This pack currently has the following cars: Lexus GS300, Honda Civic Si (EG6), Infiniti FX45 [SUV], "
              "Chevrolet Corvette (C5). All of the cars in this mod are hand modelled by me",
              "1 installs the car", { "bayview_cars" }, &setting,
-             "Developer settings only. The first car switched on downloads the pack into mods/bayview.data; Save "
-             "installs the chosen cars into mods/bayview as Binary 2.8.3 would. All cars off: the game is stock and the "
-             "files stay. Start a new save after installing: older saves don't unlock these cars." };
+             "The first car switched on downloads the pack into mods/bayview.data; Save installs the chosen cars into "
+             "mods/bayview. All cars off: the game is stock and the files stay. Saves keep a car that is switched off "
+             "and give it back when it is on again." };
 }
 
 int bayviewBits(const overlay::Status& s)

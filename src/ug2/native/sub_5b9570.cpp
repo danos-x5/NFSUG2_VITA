@@ -1,5 +1,7 @@
-// Profile control load (sub_5b9570, cdecl, one argument): after the game fills its slots from the profile, the stored layout takes over.
+// Profile control load (sub_5b9570, cdecl, one argument), last step of the profile load 0x5344D0: the stored layout
+// takes the pad slots; the cars follow the car types in play.
 
+#include "../carsavelink.h"
 #include "../controlslink.h"
 #include <native/common.h>
 
@@ -16,6 +18,7 @@ void sub_5b9570(win32::WinApplication* app, x86::CPU& cpu)
     sub_5b9570_guest(app, cpu);
     if (cpu.terminate)
         return;
+    carsavelink::afterProfileLoad(app, cpu);
     controlslink::afterProfileLoad();
 }
 

@@ -54,6 +54,8 @@ public:
     void values(const Values& values) override { m_values = values; }
     Offer offer(int id) override;
     bool start(int id, std::string* error) override;
+    Prerequisite prerequisite(int id) override;
+    bool startPrerequisite(std::string* error) override;
     int saveJob() override;
     bool startSave(int id, std::string* error) override;
     Progress progress() override;
@@ -67,12 +69,17 @@ private:
 
     const mods::Mod& builder(int id) const;
     Zips findZips(int id) const;
+    Zips findZips(const mods::Download& download) const;
+    // A component the mods need whose files are missing: for by (null: Save's values and what is on), or none.
+    const mods::Mod* component(const mods::Mod* by) const;
     bool launch(Job* job, std::string* error);
     Options m_options;
     Job* m_job = nullptr;
     float m_shown = 0.0f;               // the bar never moves back
     Values m_values;
     int m_offered = -1;                 // the feature m_zips were offered for
+    const mods::Mod* m_component = nullptr;     // the last prerequisite offered
+    Zips m_componentZips;
     Zips m_zips;
     std::vector<PlayerZip> m_rejected;  // failed this session: not offered again
 };

@@ -34,6 +34,7 @@ struct Stamp
     std::string version;
     std::string zip = "-";                              // the archive's sha256 in hex, or "-"
     int revision = 0;                                   // the installer's, written when not 0
+    std::string convert;                                // a car set's file conversion (carsound::ginConversion)
     std::vector<StampEntry> files;
 };
 
@@ -76,7 +77,7 @@ struct Status
     bool stamped = false;       // the stamp parses
     bool complete = false;      // every stamped file has its size
     bool carsBad = false;       // a car set's chosen cars are missing, damaged or not the stamped ones
-    bool outdated = false;      // a car set's complete stamp has another installer revision
+    bool outdated = false;      // a car set's complete stamp has another installer revision or conversion
     Stamp stamp;
     std::string reason;         // why it is off; empty when it can be on
     bool usable() const { return reason.empty(); }

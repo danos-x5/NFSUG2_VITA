@@ -490,6 +490,16 @@ void Configurator::changeValue(int direction, int steps)
         if (m_files)
             sendValues();
         const bool files = m_files && mod.view.id >= 0;
+        if (on && files)
+        {
+            m_prerequisite = m_files->prerequisite(mod.view.id);
+            if (m_prerequisite.needed)
+            {
+                m_afterComponent = modAt(index);
+                m_askComponent = true;
+                return;
+            }
+        }
         if (!on || (files ? m_files->requirementsMet(mod.view.id) : mod.view.requirements.empty()))
             return;
         if (files && mod.view.downloadSpace)
@@ -696,6 +706,46 @@ Outcome Configurator::update(const Input& input, uint64_t nowUs)
         revertGroup();
         enter(Screen::DownloadError);
     };
+    auto saveFlow = [&]() {
+        const int job = m_files->saveJob();
+        if (job >= 0)
+        {
+            for (size_t i = 0; i < m_mods.size(); ++i)
+                if (m_mods[i].view.id == job)
+                    m_download = int(i);
+            m_forSave = !m_files->requirementsMet(job);
+            if (m_forSave)
+            {
+                m_offer = m_files->offer(job);
+                enter(Screen::ConfirmDownload);
+            }
+            else
+                runSave(job);
+            return Outcome::Running;
+        }
+        enter(Screen::Launch);
+        return Outcome::SaveAndBoot;
+    };
+    auto resume = [&]() {
+        const int after = m_afterComponent;
+        m_component = false;
+        m_afterComponent = -1;
+        m_resume = false;
+        if (after == -2)
+            return saveFlow();
+        enter(Screen::Manager);
+        if (after >= 0)
+        {
+            afterSwitch(after);
+            if (m_askDownload)
+            {
+                m_askDownload = false;
+                m_offer = m_files->offer(m_mods[m_download].view.id);
+                enter(Screen::ConfirmDownload);
+            }
+        }
+        return Outcome::Running;
+    };
     switch (m_screen)
     {
     case Screen::Splash:
@@ -721,21 +771,19 @@ Outcome Configurator::update(const Input& input, uint64_t nowUs)
         else if ((pressed & BtnCross) || tap == 1)
         {
             const bool save = m_screen == Screen::ConfirmSave;
-            const int job = save && m_files ? (sendValues(), m_files->saveJob()) : -1;
-            if (job >= 0)
+            if (save && m_files)
             {
-                for (size_t i = 0; i < m_mods.size(); ++i)
-                    if (m_mods[i].view.id == job)
-                        m_download = int(i);
-                m_forSave = !m_files->requirementsMet(job);
-                if (m_forSave)
+                sendValues();
+                m_prerequisite = m_files->prerequisite(-1);
+                if (m_prerequisite.needed)
                 {
-                    m_offer = m_files->offer(job);
+                    m_component = true;
+                    m_afterComponent = -2;
+                    m_offer = m_prerequisite.offer;
                     enter(Screen::ConfirmDownload);
+                    return Outcome::Running;
                 }
-                else
-                    runSave(job);
-                return Outcome::Running;
+                return saveFlow();
             }
             enter(Screen::Launch);
             return save ? Outcome::SaveAndBoot : Outcome::Boot;
@@ -747,6 +795,25 @@ Outcome Configurator::update(const Input& input, uint64_t nowUs)
     case Screen::ConfirmDownload:
     {
         const int tap = tapped(input, choiceRect);
+        if (m_component && ((pressed & BtnCircle) || tap == 0))
+            return resume();
+        if (m_component && ((pressed & BtnCross) || tap == 1))
+        {
+            m_progress = ModFiles::Progress();
+            m_progress.phase = m_offer.fromZip ? ModFiles::Phase::Check : ModFiles::Phase::Download;
+            m_progress.file = m_offer.fromZip ? m_offer.zip : std::string();
+            m_stopping = false;
+            m_complete = false;
+            if (m_files->startPrerequisite(&m_error))
+                enter(Screen::Downloading);
+            else
+            {
+                m_error = "Files for " + m_prerequisite.name + ": " + m_error + " The mod goes on without them.";
+                m_resume = true;
+                enter(Screen::DownloadError);
+            }
+            return Outcome::Running;
+        }
         if ((pressed & BtnCircle) || tap == 0)
         {
             endDownload(false);
@@ -781,6 +848,18 @@ Outcome Configurator::update(const Input& input, uint64_t nowUs)
         }
         m_progress = m_files->progress();
         const ModFiles::Phase phase = m_progress.phase;
+        if (m_component && (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed ||
+                            phase == ModFiles::Phase::Cancelled))
+        {
+            m_files->finish();
+            if (phase != ModFiles::Phase::Failed)
+                return resume();
+            m_error = "Files for " + m_prerequisite.name + ": " + m_progress.error +
+                      " The mod goes on without them; Save asks again.";
+            m_resume = true;
+            enter(Screen::DownloadError);
+            return Outcome::Running;
+        }
         if (m_saving && (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed ||
                          phase == ModFiles::Phase::Cancelled))
         {
@@ -842,6 +921,8 @@ Outcome Configurator::update(const Input& input, uint64_t nowUs)
     }
     case Screen::DownloadError:
     {
+        if (((pressed & (BtnCross | BtnCircle)) || tapped(input, okRect) >= 0) && m_resume)
+            return resume();
         if ((pressed & (BtnCross | BtnCircle)) || tapped(input, okRect) >= 0)
             enter(Screen::Manager);
         return Outcome::Running;
@@ -912,6 +993,14 @@ Outcome Configurator::update(const Input& input, uint64_t nowUs)
     }
     if (pressed & BtnSquare)
         resetValue();
+    if (m_askComponent)
+    {
+        m_askComponent = false;
+        m_component = true;
+        m_offer = m_prerequisite.offer;
+        enter(Screen::ConfirmDownload);
+        return Outcome::Running;
+    }
     if (m_askDownload)
     {
         m_askDownload = false;
@@ -937,6 +1026,21 @@ void Configurator::revertGroup()
     for (Mod& mod : m_mods)
         if (mod.view.id >= 0 && mod.view.downloadName == m_mods[m_download].view.downloadName)
             mod.current = mod.initial;
+}
+
+void Configurator::afterSwitch(int modIndex)
+{
+    Mod& mod = m_mods[modIndex];
+    if (mod.current == "0" || m_files->requirementsMet(mod.view.id))
+        return;
+    if (mod.view.downloadSpace)
+    {
+        m_download = modIndex;
+        m_askDownload = true;
+        return;
+    }
+    mod.current = "0";
+    sendValues();
 }
 
 void Configurator::endDownload(bool installed)
@@ -980,12 +1084,28 @@ std::string megabytes(uint64_t bytes, bool roundUp)
 
 }
 
+std::string Configurator::componentText() const
+{
+    const std::string space = "Total free space required: " + megabytes(m_offer.space, true) + ". ";
+    const std::string intro = "This mod uses " + m_prerequisite.name;
+    if (m_offer.fromZip)
+        return intro + ", found in " + m_offer.zip + " in " + m_offer.folder + "\n" + space + "Install from it?";
+    return (m_offer.problem.empty() ? std::string() : m_offer.problem + "\n") + intro + ", downloaded first from " +
+           (m_prerequisite.from.empty() ? "the internet" : m_prerequisite.from) + ". " + space +
+           "Begin download? Go Back: the mod goes on without it." +
+           (m_offer.problem.empty() && !m_offer.zip.empty()
+                ? "\nOr copy " + m_offer.zip + " to " + m_offer.folder + "."
+                : std::string());
+}
+
 std::string Configurator::popupText() const
 {
     switch (m_screen)
     {
     case Screen::ConfirmDownload:
     {
+        if (m_component)
+            return componentText();
         const ModView& view = m_mods[m_download].view;
         const std::string space = "Total free space required: " +
                                   megabytes(m_offer.space ? m_offer.space : view.downloadSpace, true) + ". ";

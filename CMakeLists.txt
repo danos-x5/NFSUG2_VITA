@@ -31,7 +31,7 @@ endif()
 
 set(VITA_APP_NAME "NFS Underground 2")
 set(VITA_TITLEID  "NFSU2VITA")
-set(NFSU_VERSION  "0.9.6")
+set(NFSU_VERSION  "0.9.6-multiplayerBeta-1")
 set(VITA_VERSION  "00.96")
 
 option(NFSU_LOG_DEBUG        "Verbose runtime logging" OFF)

@@ -63,9 +63,17 @@ def game_folder(given):
     return None
 
 
+def find_server(folder):
+    """server.dll in the game folder, whatever its letter case (EA's LAN server, translated as a second module)."""
+    for name in os.listdir(folder):
+        if name.lower() == 'server.dll':
+            return os.path.join(folder, name)
+    return None
+
+
 def generator_stamp(folder):
     """Fingerprint of everything the translated code depends on."""
-    files = [find_exe(folder)]
+    files = [find_exe(folder)] + ([find_server(folder)] if find_server(folder) else [])
     for root, _, names in os.walk(folder):
         if os.path.basename(root).upper() == 'MOVIES':
             continue
@@ -74,6 +82,12 @@ def generator_stamp(folder):
         if '__pycache__' not in root:
             files += [os.path.join(root, n) for n in names if n.endswith(('.py', '.txt'))]
     digest = hashlib.sha256(' '.join(CODEGEN_OPTIONS).encode())
+    sys.path.insert(0, os.path.join(HERE, 'recompiler'))
+    import textreads
+    try:
+        digest.update(repr([r[:2] for r in textreads.declared(os.path.join(REPO, 'src'))]).encode())
+    except ValueError as e:
+        sys.exit(str(e))
     for path in sorted(files):
         with open(path, 'rb') as f:
             digest.update(hashlib.sha256(f.read()).digest())
@@ -84,6 +98,24 @@ def python():
     """Command that runs Python: this interpreter, or what NFSU_PYTHON names."""
     named = os.environ.get('NFSU_PYTHON')
     return json.loads(named) if named else [sys.executable]
+
+
+def translate_server(folder):
+    """server.dll into generated/server when the game folder has the one the port knows; else none (the stand-in)."""
+    out = os.path.join(GENERATED, 'server')
+    server = find_server(folder)
+    if server:
+        step('Translating server.dll, the LAN server')
+        os.makedirs(out, exist_ok=True)
+        command = python() + [os.path.join(HERE, 'recompiler', 'generate.py'), '--game', 'ug2_server',
+                              '--binaries', os.path.dirname(server), '--out', out] + CODEGEN_OPTIONS
+        if run(command) == 0:
+            return
+        print('server.dll could not be translated: the game is built without LAN hosting.')
+    else:
+        print('No server.dll in the game folder: the game is built without LAN hosting.')
+    if os.path.isdir(out):
+        shutil.rmtree(out)
 
 
 def translate(folder, force):
@@ -99,6 +131,7 @@ def translate(folder, force):
                    '--binaries', folder, '--out', GENERATED] + CODEGEN_OPTIONS
         if run(command) != 0:
             sys.exit('Translating the game code failed.')
+        translate_server(folder)
         with open(stamp_file, 'w') as f:
             f.write(stamp + '\n')
     if changed or not os.path.isfile(FX_TABLES):

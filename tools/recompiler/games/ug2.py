@@ -6,6 +6,8 @@ Addresses are this file's (SHA-256 below); codepdbh/nfsu2-recompiled documents t
 EXE_NAME = 'SPEED2.EXE'
 EXE_SHA256 = 'f9dd86c054878ce6276beb07c1fd61874f7a1e4bf1f241b084c65b73e24168a7'
 MODULE = 'ug2'
+# The executable's headers and sections are built into the game (ug2_image.cpp): no SPEED2.EXE at run time.
+BAKE_IMAGE = True
 
 # The blank-named section: the original base relocation blocks (the directory entry is zeroed). Discovery takes its
 # pointer candidates from them.
@@ -126,6 +128,36 @@ NATIVE_OVERRIDES = [
     0x577b10, 0x493f20, 0x494dd0, 0x494b10,
     # Movie frame conversion, YV12 to 32-bit pixels (cdecl; src/ug2/native/sub_700150.cpp)
     0x700150,
+    # Online free roam (src/ug2/native/roam_hooks.cpp, src/roam): the frame (called once, after GameLoop's 0x581475),
+    # the HUD names, friends' cars without physics, hits and Ghost mode, the drive camera, the AI goals at a race's end,
+    # the pools and the Cars pool's purge; 0x404890 and the load steps set the flags that stand in for return addresses
+    0x60aee0, 0x4ec5a0, 0x5f46a0, 0x404890, 0x5b2610, 0x44ac10, 0x42cd60, 0x440df0,
+    0x63a6f0, 0x610750, 0x63a1b0, 0x63a280, 0x63a880, 0x63a920, 0x63aa20, 0x63ab70, 0x63ace0, 0x63ae70,
+    # ...the paint of a ride and the read service: a car's load in steps
+    0x633c10, 0x57ef60,
+    # ...a merged read's end, whose copies the cars' thread may have made (src/ug2/native/load_hooks.cpp), and the
+    # allocator's alloc and free, timed inside a car read's end
+    0x57c3f0, 0x440820, 0x440540,
+    # ...and the lookups by name hash its ends make most (src/ug2/native/sub_488bc0.cpp, sub_48fe00.cpp): the sorted
+    # tables' search, a texture pack's texture
+    0x488bc0, 0x48fe00,
+    # ...and its parts, timed by free_roam_car_timing: a section read's end, a solid pack's and a texture pack's
+    # section in, the next reads begun
+    0x48cf90, 0x494140, 0x494c10, 0x57e730,
+    # ...whose file probes' CRT tolower (a BIG archive's name compare) and file name hash (src/ug2/native/sub_75ded8.cpp,
+    # sub_575330.cpp)
+    0x75ded8, 0x575330,
+    # ...and its pixel loops, made on another thread (src/roam/paintwork.cpp)
+    0x611f10, 0x612ee0,
+    # Races from free roam (src/roam/mp): the race card's, UI_Pause's and the crib's message handlers
+    0x499c00, 0x4c2170, 0x4af3a0,
+    # The crib's Return to Explore Mode? question, Online or Offline Free Roam? when online play is available (cdecl)
+    0x558790,
+    # No AI racers in an online trip (src/ug2/native/roam_racers.cpp): free roam's challengers, an encounter due
+    0x53f000, 0x500cb0,
+    # Free roam's drift mode (src/ug2/native/drift_hooks.cpp): DriftManager's tick, the style points' drift branch,
+    # ShowNiftyDriftyMessage; the music manager's tick and the in-game mix
+    0x56ddd0, 0x4c85d0, 0x4ac120, 0x482180, 0x471970,
     # NFSU2 Unlimiter 3.1.1.1337 [Car capacity]: LoaderPerformanceConfigChunk, then its fill-up (src/ug2/native/sub_599440.cpp)
     0x599440,
     # GCareer chunk loader, then a car set's initially unlocked cars (src/ug2/native/sub_512c00.cpp)
@@ -136,6 +168,20 @@ NATIVE_OVERRIDES = [
     # RideInfo::SetPart, RideInfo::UpdatePartsEnabled, RidePhysicsInfo::RebuildPhysicsInfo
     0x548010, 0x5593e0, 0x546520, 0x539b70, 0x5468a0, 0x5469f0, 0x521940, 0x5449c0, 0x55d0d0, 0x631d20, 0x61bcd0,
     0x5b4dc0,
+    # Online free roam's ride build (src/ug2/native/carparts.h): the part names of a slot, NewGetCarPart, a slot's stock
+    # part, the stock parts of a ride; and a car model's vertex normals, whose result goes nowhere (sub_488ff0.cpp)
+    0x6101e0, 0x61b980, 0x61bc80, 0x637040, 0x488ff0,
+    # A car model's vertex normal merge in SetRideInfo, 0x489200 inlined, merged by a heap (sub_488f10.cpp)
+    0x488f10,
+    # Kept indexes of the pack lists (src/ug2/native/pack_index.h): the streaming packs' lookups by name hash 0x48CF40
+    # and 0x48CED0, the solid packs' 0x48DF90; the changes to the lists (src/ug2/native/load_hooks.cpp): streaming
+    # pack load, header read and unload, solid pack load and unload, the lists' static packs
+    0x48cf40, 0x48ced0, 0x48df90, 0x4933f0, 0x48d630, 0x493560, 0x48d910, 0x493ea0, 0x48de90,
+    # A car's misc stats (0-60, 0-100, quarter mile) from its physics info, in each car build (src/ug2/native/sub_5b06a0.cpp)
+    0x5b06a0,
+    # A car's torque curve in its physics info, built in a static scratch the cars' thread gives one of its own
+    # (src/ug2/native/sub_5b5ab0.cpp, physics_ahead.h)
+    0x5b5ab0,
     # Road segment search of the player's controller (thiscall; src/ug2/native/sub_418620.cpp)
     0x418620,
 ]
@@ -243,6 +289,16 @@ MOD_SWITCHES = [
     (0x4b3ee4, '04', '00', 'modrt::exoLapLimits', 'value'),
     (0x4b3f30, '0a', '7f', 'modrt::exoLapLimits', 'value'),
     (0x4b3f41, '0a', '7f', 'modrt::exoLapLimits', 'value'),
+    # ExtraOptions 5.1.0.1340 [OpponentControllers] Minimum: MO_QR_NumOpponents::Act (0x4B37F0) minimum, always applied
+    (0x4b3863, '01', '00', 'modrt::exoOppMinimum', 'value'),
+    (0x4b3867, '750233c0', '90909090', 'modrt::exoOppMinimum'),
+    # ExtraOptions 5.1.0.1340 [OpponentControllers] Maximum: 0x4B37F0 maximum, no +2 for URL
+    (0x4b382b, '83f8040f94c1', '909090909090', 'modrt::exoOppMaximum'),
+    (0x4b3834, '03', '05', 'modrt::exoOppMaximum', 'value'),
+    # ExtraOptions 5.1.0.1340 [OpponentControllers] KOEnabled: TOLapKO::Act (0x4B4020) opponents with Lap KO
+    (0x4b4075, '03', '05', 'modrt::exoOppKnockout', 'value'),
+    # ExtraOptions 5.1.0.1340 [OpponentControllers] MaximumLANPlayers: MO_OL_NumPlayers::Act (0x4B3190) lea -> mov al, v
+    (0x4b31aa, '8d440004', 'b0069090', 'modrt::exoLanPlayers', 'value'),
     # ExtraOptions 5.1.0.1340 [Drift] ShowWithoutMultiplying: 0x4AB780 setne al -> mov al, 1
     (0x4ab792, '0f95c0', 'b00190', 'modrt::exoDriftAxB'),
     # ExtraOptions 5.1.0.1340 [Drift] PlusSign: 0x4AB780 jne -> je
@@ -452,6 +508,25 @@ MOD_SWITCHES = [
     (0x48cd6c, '00400600', '00a00f00', 'modrt::unlExpandPools'),
     (0x48cd91, '00400600', '00a00f00', 'modrt::unlExpandPools'),
     (0x48cda2, '00400600', '00a00f00', 'modrt::unlExpandPools'),
+    # Online free roam: the players' names in a trip's race (src/ug2/native/race_names.cpp): the HUD's leaderboard (four
+    # tests for a network race, which shows cars, and the rows' names), UI_OLPreRaceStart, UI_PostRaceResults,
+    # UI_PostRaceStats and the names over the cars (the HUD's online part 0x4F80E0)
+    (0x4aa912, 'e8d9571400', None, 'racenames::on', 'call native::raceNamesShown eax'),
+    (0x4aa968, 'e883571400', None, 'racenames::on', 'call native::raceNamesShown eax'),
+    (0x4aaa75, 'e876561400', None, 'racenames::on', 'call native::raceNamesShown eax'),
+    (0x4aae39, 'e8b2521400', None, 'racenames::on', 'call native::raceNamesShown eax'),
+    (0x4c6fe0, 'e83b921200', None, 'racenames::on', 'call native::raceNamesRow eax'),
+    (0x4c6eff, 'e85c5a0400', None, 'racenames::on', 'call native::raceNamesDriftRow eax ecx edx reads esi'),
+    (0x4bc395, 'e866620800', None, 'racenames::on', 'call native::raceNamesStart eax ecx edx'),
+    (0x4bf405, 'e876870700', None, 'racenames::on', 'call native::raceNamesResult eax ecx edx reads ebx'),
+    (0x4bf1ef, 'e88c890700', None, 'racenames::on', 'call native::raceNamesDriftResult eax ecx edx'),
+    (0x4e9c90, 'e8ebde0400', None, 'racenames::on', 'call native::raceNamesStats eax ecx edx reads esi'),
+    (0x4f8347, 'e894f80300', None, 'racenames::on', 'call native::raceNamesTag eax ecx edx'),
+    # Online free roam: a trip's cover drawn last (0x536520 draws the packages) and no EA Trax pop-up (0x4AC950) under it
+    # (src/ug2/native/trip_quiet.cpp)
+    (0x5378dc, 'e83fecffff', None, 'tripquiet::on', 'call native::tripDraw eax ecx edx'),
+    (0x4aca2b, 'e820ffffff', None, 'tripquiet::on', 'call native::tripPopup eax ecx edx'),
+    (0x4aca7b, 'e8d0feffff', None, 'tripquiet::on', 'call native::tripPopup eax ecx edx'),
 ]
 
 # Net x87 pushes of functions the depth analysis cannot follow.

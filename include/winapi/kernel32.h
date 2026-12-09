@@ -404,6 +404,25 @@ BOOL InitializeCriticalSectionAndSpinCount(WinApplication* app, x86::CPU& cpu,
 // Registers the libraries LoadLibraryA / GetModuleHandleA / GetProcAddress resolve (kernel32, user32, d3d9).
 void registerModules(WinApplication* app);
 
+// Guest libraries translated with the executable (server.dll, src/ug2/guestmodule.cpp); their handles are their bases.
+struct GuestModules
+{
+    // A library of this name exists in the build (mapped or not).
+    bool (*known)(const char* name);
+    // LoadLibraryA: the base, or 0 and a Win32 error.
+    HMODULE (*load)(WinApplication* app, x86::CPU& cpu, const char* name, DWORD* error);
+    // FreeLibrary: false when the handle is none of them.
+    bool (*free)(WinApplication* app, x86::CPU& cpu, HMODULE module);
+    // GetModuleHandleA: the base when mapped, else 0.
+    HMODULE (*handle)(const char* name);
+    // GetProcAddress by name (ordinal 0) or ordinal: the address, or 0 and a Win32 error.
+    x86::reg32 (*proc)(HMODULE module, const char* name, x86::reg32 ordinal, DWORD* error);
+    // GetModuleFileNameA: the guest path, null when the handle is none of them.
+    const char* (*path)(HMODULE module);
+};
+// Set once before guest code runs.
+void setGuestModules(const GuestModules* modules);
+
 // Resource section of the executable (FindResourceA): its guest address and the image base its RVAs refer to.
 void setResourceSection(x86::reg32 imageBase, x86::reg32 address);
 // Guest path of the executable (GetModuleFileNameA).

@@ -3,7 +3,9 @@
 Usage: generate.py [--game ug2] --binaries <dir> --out <dir> [--analysis <file.json>]
 
 <dir> must hold the executable named by games/<game>.py. Its SHA-256 is compared with the one the port was tested
-with; another executable gets a warning. The routines of the audio banks are translated too when the game has them (bankcode.py).
+with; another executable gets a warning, or stops generation when the game bakes its bytes (BAKE_IMAGE). A library
+(games/ug2_server.py: server.dll) must match its SHA-256 and is translated rebased to its LIBRARY_BASE. The routines
+of the audio banks are translated too when the game has them (bankcode.py).
 
 Files in the output directory are replaced only when their content changes; generated files that are no longer
 produced are deleted, other files are left alone.
@@ -27,15 +29,22 @@ import bootstrap  # noqa: E402
 bootstrap.ensure_capstone()
 import capstone  # noqa: E402
 import bankcode  # noqa: E402
+import textreads  # noqa: E402
 from disasm import analysis, codegen, discover, fpustack, frames, image as pe_image, writer  # noqa: E402
+from disasm.codegen import ctx as codegen_ctx  # noqa: E402
 
 GAME = None                             # the games/<name>.py module chosen with --game
+REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
+
+
+def is_library():
+    return getattr(GAME, 'LIBRARY', False)
 
 
 # Names of the generated files: <module>.cpp/.h, <module>.<bucket>.cpp, the layout header and the bank routines.
 def generated_file():
     m = re.escape(GAME.MODULE)
-    return re.compile(r'^%s(\.[0-9a-f]+)?\.(cpp|h)$|^%s_layout\.h$|^%s_bank\.cpp$' % (m, m, m))
+    return re.compile(r'^%s(\.[0-9a-f]+)?\.(cpp|h)$|^%s_layout\.h$|^%s_bank\.cpp$|^%s_image\.cpp$' % (m, m, m, m))
 
 
 class GameModule:
@@ -44,7 +53,7 @@ class GameModule:
         self.application_name = GAME.MODULE
         self.image = image
         self.entry_point = image.entry_point
-        self.exported_symbols = []
+        self.exported_symbols = image.exports
         self.subroutines = subroutines
 
 
@@ -58,13 +67,32 @@ start, may crash, or may run much slower. Changes inside functions the port repl
 """
 
 
-# Warns about an untested executable, and asks when someone can answer.
+WRONG_EXECUTABLE = """
+%(path)s is not the executable this port is made from.
+  found    %(size)d bytes, SHA-256 %(found)s
+  needed   SHA-256 %(expected)s (%(name)s of the US version 1.2)
+
+Its bytes are built into the game, so only that file can be used. Nothing was generated.
+"""
+
+
+# Refuses another executable when baked; otherwise warns and may ask.
 def check_binary(directory):
     path = os.path.join(directory, GAME.EXE_NAME)
+    for name in os.listdir(directory) if os.path.isdir(directory) else []:
+        if name.lower() == GAME.EXE_NAME.lower():
+            path = os.path.join(directory, name)
     if not os.path.isfile(path):
         sys.exit('missing %s' % path)
     with open(path, 'rb') as f:
-        sha256 = hashlib.sha256(f.read()).hexdigest()
+        data = f.read()
+    sha256 = hashlib.sha256(data).hexdigest()
+    if sha256 != GAME.EXE_SHA256 and is_library():
+        sys.exit('%s: SHA-256 %s, not the file this port translates (%s): nothing generated' %
+                 (path, sha256, GAME.EXE_SHA256))
+    if sha256 != GAME.EXE_SHA256 and getattr(GAME, 'BAKE_IMAGE', False):
+        sys.exit(WRONG_EXECUTABLE % {'path': path, 'size': len(data), 'found': sha256, 'expected': GAME.EXE_SHA256,
+                                     'name': GAME.EXE_NAME})
     if sha256 != GAME.EXE_SHA256:
         print(MODIFIED_WARNING % {'path': path, 'found': sha256, 'expected': GAME.EXE_SHA256}, flush=True)
         if sys.stdin is not None and sys.stdin.isatty():
@@ -76,7 +104,48 @@ def check_binary(directory):
                 sys.exit('stopped: nothing was generated')
         else:
             print('Continuing with it: there is no terminal to ask on.', flush=True)
-    return pe_image.Image(path, getattr(GAME, 'RELOCATION_SECTION', None))
+    return pe_image.Image(path, getattr(GAME, 'RELOCATION_SECTION', None), getattr(GAME, 'LIBRARY_BASE', None))
+
+
+def text_read_ranges(discovery, switches, declared):
+    """Code ranges read as data, each non-code read's whole run."""
+    section = discovery.code_section
+    start, end = section.address, section.address + section.raw_size
+    reads = [(t.address, 4 * len(t.targets)) for t in discovery.tables.values()]
+    reads += [(a, n or 1) for a, n in discovery.index_tables.items()]
+    reads += sorted(codegen_ctx.displacements)
+    reads += [s.value[:2] for s in switches.values() if s.value]
+    reads += [(a, n) for a, n, _ in declared]
+    code = lambda a: discovery.map[a - start] in (discover.START, discover.BODY)
+    ranges = []
+    for a, n in reads:
+        if not start <= a < end:
+            continue
+        lo, hi = a, min(a + n, end)
+        if not code(a):
+            while lo > start and not code(lo - 1):
+                lo -= 1
+            while hi < end and not code(hi):
+                hi += 1
+        ranges.append((lo, hi))
+    merged = []
+    for lo, hi in sorted(ranges):
+        if merged and lo <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi - lo) for lo, hi in merged]
+
+
+def checkable_jump_tables(image, discovery):
+    """Jump tables whose file entries are all code addresses."""
+    tables = []
+    for t in sorted(discovery.tables.values(), key=lambda t: t.address):
+        data = image.read(t.address, 4 * len(t.targets))
+        entries = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data), 4)]
+        if all(discovery.code_section.contains(e) for e in entries):
+            tables.append((t.address, len(t.targets)))
+    return tables
 
 
 def apply_patches(image):
@@ -324,11 +393,13 @@ def main():
     cs = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32)
     cs.detail = True
     discovery = discover.Discovery(image, cs, no_return=GAME.NO_RETURN)
-    discovery.discover(extra_entries=GAME.NATIVE_OVERRIDES + getattr(GAME, 'EXTRA_ENTRIES', [])
+    exports = [a for _, _, a in image.exports if image.is_code(a)]
+    discovery.discover(extra_entries=GAME.NATIVE_OVERRIDES + getattr(GAME, 'EXTRA_ENTRIES', []) + exports
                        + ([GAME.SETJMP] if GAME.SETJMP is not None else []))
     print('discovery took %.0f s' % (time.time() - started))
     subroutines = [discovery.subroutine(e) for e in sorted(discovery.entries)]
     module = GameModule(image, subroutines)
+    discovery.address_taken.update(exports)
     program = analysis.Program([module], GAME.THREAD_SEGMENTS, [], {}, GAME.FLAGS_PRESERVED, GAME.NOT_INDIRECT, GAME.NATIVE_OVERRIDES,
                                local_registers=not args.memory_registers, local_x87=not args.memory_x87,
                                setjmp=GAME.SETJMP, longjmp_jumps=GAME.LONGJMP_JUMPS, fpu_check=args.fpu_check,
@@ -352,12 +423,26 @@ def main():
         sys.exit('calls to addresses that are no function: %s' % ' '.join('0x%x' % a for a in missing[:20]))
     from disasm import emit
     emit.MOD_SWITCHES = mod_switches(image, cs, program)
+    bake = getattr(GAME, 'BAKE_IMAGE', False)
+    try:
+        declared = textreads.declared(os.path.join(REPO, 'src')) if bake else []
+    except ValueError as e:
+        sys.exit(str(e))
     with tempfile.TemporaryDirectory(prefix='nfsugen-') as stage:
-        writer.Writer(module, program, stage).write()
-        if GAME.BANK_LIBRARY_TABLE is not None:
+        out = writer.Writer(module, program, stage, library=is_library(), bake_image=bake)
+        out.write()
+        if getattr(GAME, 'BANK_LIBRARY_TABLE', None) is not None:
             bankcode.write(args.binaries, image, capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32), stage,
                            GAME.BANK_LIBRARY_TABLE, GAME.BANK_DIR, GAME.MODULE,
                            getattr(GAME, 'BANK_DIRECT_LIBRARY', ()), getattr(GAME, 'BANK_NATIVE_LIBRARY', ()))
+        if bake:
+            out.text_ranges = text_read_ranges(discovery, emit.MOD_SWITCHES, declared)
+            out.jump_tables = checkable_jump_tables(image, discovery)
+            out.declared_reads = declared
+            out.write_layout()
+            out.write_image()
+            print('.text read as data: %d ranges, %d bytes (%d declared C++ reads)'
+                  % (len(out.text_ranges), sum(n for _, n in out.text_ranges), len(declared)))
         sync_output(stage, args.out)
     if args.analysis:
         write_analysis(args.analysis, program, module, discovery)

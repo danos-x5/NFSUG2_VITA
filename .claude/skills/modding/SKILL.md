@@ -18,10 +18,11 @@ development-only files (`tests/`, `docs/`, `.claude/`, `AGENTS.md`) go in separa
   its ini next to itself, so for Extra Options that's `scripts/NFSU2ExtraOptionsSettings.ini`.
 - Pin the exact mod release the port follows: its version resource or release tag. Get the ini shipped with that
   release; don't use a user's edited copy.
-- List every key in the ini's order, with the mod's default for each. A mod new to the port gets all its keys in
-  `src/launcher/mods_registry.cpp` (`Source`), each `supported = false` until ported.
+- List every key in the ini's order, with the mod's default for each. A mod new to the port gets a folder
+  in `src/mods` and a line in `src/mods/list.def` (`docs/adding-a-mod.md`), and all its keys in its `<mod>.cpp`, each
+  `supported = false` until ported.
 - One header per mod holds its name, version, author, ini path and the sections and keys the port reads. For
-  Extra Options this is `src/ug2/exopts.h`.
+  Extra Options this is `src/mods/extra_options/extra_options.h`.
 
 ## 2. Scope the work: which mod and which options
 
@@ -67,7 +68,7 @@ Guard: the key is on, and `..\CARS\CORSA\` and `..\CARS\PEUGOT106\` each have `T
 | 0x7F7C50, 0x7F7C54 | data | byte ← 0xFF | US-only list ids (CIVIC, RSX) match no car | `modrt::applyPatches` |
 | 0x4DFA83 | .text | `call RegionLockHook` (returns 1) | `UICareerCarLot::BuildCarList` region check always passes | none needed (below) |
 | 0x4E2374 | .text | `call RegionLockHook` | `UIQRCarSelect::BuildCarList` region check always passes | none needed (below) |
-| 0x4FEB9D | .text | `mov ebp, 0x1a` → `0x1c` | `PickRandomCarsOfSomeSort` (0x4FEAF0): AI car list length 26 → 28 | `MOD_SWITCHES` (operand), flag `modrt::euCarsAiList` |
+| 0x4FEB9D | .text | `mov ebp, 0x1a` → `0x1c` | `PickRandomCarsOfSomeSort` (0x4FEAF0): AI car list length 26 → 28 | `modrt::applyPatches` writes the guest byte; the instruction is NFSU2 Unlimiter's value switch (`docs/unlimiter.md`) |
 | 0x7F6DBE, 0x7F6DBF | data | 0x00 → 0x07, 0x06 | AI car lists' entries 26 and 27 become CORSA and PEUGOT106 | `modrt::applyPatches` |
 
 - **The two hooks need no code.** 0x5022C0 returns 1 unless the car id is in a region list. With the list ids
@@ -90,7 +91,10 @@ Each kind of change has its own home:
   - *operand*: a same-length edit of an immediate, displacement or scale of one plain instruction, with the same
     mnemonic and the same registers and flags read and written.
   - *value* (option `'value'`): an operand edit whose value comes from the ini. The generated code reads the immediate
-    (or a `lea` displacement) from the guest bytes at the address, which `applyPatches` writes as the mod does.
+    (or a displacement: of a `lea`, or of a memory operand with no esp or ebp base or index, such as
+    `[esi*4 + table]`) from the guest bytes at the address, which `applyPatches` writes as the mod does. With
+    `'value'` on a flow switch (other instructions, such as `lea eax, [...]` → `mov al, v; nop; nop`), the one plain
+    mod instruction with an immediate reads it the same way.
   - *flow*: the mod's bytes decode to other instructions, each inside one original instruction's bytes: a `jcc`
     turned `jmp` or another `jcc` with the same target and flags, NOP runs, `setcc` turned `mov al, 1`, a compare and
     its branch changed together. The generator refuses jumps to new targets, x87, calls, interior jump targets,
@@ -103,6 +107,19 @@ Each kind of change has its own home:
     function the mod jumps away from at its entry, when nothing else points at it: switch each caller. The generator
     refuses it when the caller keeps a listed register across the call, reads after the call a register the callee
     always writes and the native does not, or reads flags after it.
+  - *cave* (option `'cave native::name [nostack] [REG...] [to ADDR...]'`, no mod bytes): for a code cave anywhere in a
+    function. The original bytes (whole instructions, no calls, x87, labels inside or exits) are replaced by a call of
+    the native: every register, the flags those instructions read and the x87 stack are in `cpu`, `cpu.ip` is the
+    address after them. The native may call guest functions and write the listed registers (any but esp), keeps esp
+    and the x87 depth, and sets
+    `cpu.ip` to where the code goes on: that address or one of the `to` addresses, each a label of the function (a
+    jump target or jump table case); the generator emits the branches and traps on any other address. Refused: a
+    function with promoted stack slots (unless `nostack`: the native never reads or writes the function's frame, and
+    the replaced instructions access no promoted slot), flags live at a continuation, registers the replaced instructions write that
+    are neither listed nor dead at every continuation, an x87 depth at a continuation that differs. The cpu copies of
+    the other registers and the flags are put back after the call, so the code around sees no change. Use it for a
+    cave away from a call (`MakeJMP` into the middle of a function, a replaced `jcc` or `switch`); the native does
+    exactly what the cave's x86 does, including its jumps back.
   - Regenerate (`tools/build.py` does it when the recompiler changes) and diff the generated code against the
     generation before the change: dropping each switch back to its original lines must give the old code exactly.
     Natives in `NATIVE_OVERRIDES` change their callers' code too (cpu.terminate checks), which is why call switches
@@ -128,7 +145,7 @@ Write the mapping as the change table plus a "port file and function" column, be
 Check each changed address, function and data item against:
 
 - **The cfg.** Keys in `src/platform/settings.cpp` that control the same feature. A feature is either a cfg key
-  (Vita only) or its mod's ini key, never both. List any such cfg key in the registry entry's `overlaps`
+  (Vita only) or its mod's ini key, never both. List any such cfg key in the `Feature`'s `overlaps`
   (`cfgOverlap` must return null).
 - **Port changes to the game.** These are:
   - natives in `NATIVE_OVERRIDES` and `src/ug2/native/`;
@@ -137,7 +154,7 @@ Check each changed address, function and data item against:
   - registry presets (`src/lib/registry.cpp`);
   - the garage stick, and the offload renderer's flush path;
   - anything else that writes the same guest addresses (`git grep` the address in `src/` and `tools/recompiler/`).
-- **Other supported mods.** Their change tables, and their keys in `mods_registry.cpp`.
+- **Other supported mods.** Their change tables, and their keys in `src/mods/<mod>/<mod>.cpp`.
 - **The mod's own other options** that touch the same addresses or functions. A ported option must still be right
   when the options it interacts with stay vanilla.
 
@@ -169,8 +186,8 @@ while it's on, the port's change wins, combine both, or leave this option out.
     key says. Values that are present are read as the mod reads them.
   - The game reads the setting at start-up (`readModSettings`). The feature is active only when the ini says on
     and `requirementsMet()` is true; otherwise it stays off and logs `requirementsString()`.
-- **Shared setting**, `src/ug2/mods_require.{h,cpp}`: add a `SettingId`, plus a `Setting` that has the mod, name,
-  ini path, section and key, the value kind (Bool, Int, Float or Enum with labels), the mod's code default (for a
+- **Shared setting**, `src/mods/<mod>/`: a `SETTING` line in `<mod>.def`, plus a `MOD_SETTING` in
+  `<mod>_settings.cpp` that has the mod, name, ini path, section and key, the value kind (Bool, Int, Float or Enum with labels), the mod's code default (for a
   value that does not parse), its shipped value, its vanilla value (the ini value whose patches give the game's own
   bytes, found in the executable; empty when there is none), the Mods tab's range and step, and the mod's own
   requirements. Both the game and the launcher read it, through `modreq::parse`, which reads a value as
@@ -179,8 +196,8 @@ while it's on, the port's change wins, combine both, or leave this option out.
 - **Changes the mod makes whatever the keys say** (Extra Options' lap limits, drift tables, region, starting cash,
   neon) belong to a key and apply only when the file has that key (`modrt::present()`).
 - **Game side**, `src/ug2/mods_runtime.{h,cpp}`: `active()`, the data patches, and any state the natives read.
-- **Launcher side**, `src/launcher/mods_registry.{h,cpp}`:
-  - add an `Id` and a `Mod` entry;
+- **Launcher side**, `src/mods/<mod>/<mod>.cpp` (the base is `src/mods/mod.h`):
+  - add a `Feature`;
   - the `description` is quoted from the mod's readme;
   - `comment` is our wording for a line we write;
   - list `overlaps`, and flip the key to `supported = true`.
@@ -194,7 +211,7 @@ while it's on, the port's change wins, combine both, or leave this option out.
   - ini on, off, missing, unreadable, and missing the key or section;
   - requirements met and not met;
   - the patch writes exactly the mod's bytes and nothing else.
-  - Also extend `tests/mods_cross.cpp` (the registry against the shared settings) and `tests/mods_edit.cpp` (the
+  - Also extend `tests/mods_cross.cpp` (the mods against the shared settings) and `tests/mods_edit.cpp` (the
     Mods tab edits).
 
 ## 8. Tag every change

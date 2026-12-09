@@ -25,6 +25,14 @@ bool isKnown(const char* key)
     return findSetting(canonicalKey(key)) != nullptr;
 }
 
+// A secret's value as the log shows it.
+const char* logged(const char* key, const char* value)
+{
+    const Setting* setting = findSetting(canonicalKey(key));
+    const bool secret = (setting && (setting->flags & SettingSecret)) || strstr(key, "passphrase") || strstr(key, "password");
+    return !secret ? value : *value ? "(set, not logged)" : "";
+}
+
 struct Entry
 {
     char key[MaxKey];
@@ -179,7 +187,7 @@ bool Config::load(const char* path, const char* missingFileText)
             {
                 strcpy(existing->value, value);
                 existing->fromAlias = false;
-                logInfo("config %s=%s", existing->key, existing->value);
+                logInfo("config %s=%s", existing->key, logged(existing->key, existing->value));
             }
             else if (known)
                 logError("config line %d: %s repeated, first value kept", number, key);
@@ -192,9 +200,9 @@ bool Config::load(const char* path, const char* missingFileText)
         strcpy(entry.value, value);
         entry.fromAlias = alias;
         if (alias)
-            logInfo("config %s is now %s, the old name still works: %s=%s", key, current, current, entry.value);
+            logInfo("config %s is now %s, the old name still works: %s=%s", key, current, current, logged(current, entry.value));
         else if (known)
-            logInfo("config %s=%s", entry.key, entry.value);
+            logInfo("config %s=%s", entry.key, logged(entry.key, entry.value));
         else
             logError("config: unknown setting '%s'", entry.key);
     }

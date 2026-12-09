@@ -1,6 +1,7 @@
 #include <lib/controls.h>
 #include <platform/config.h>
 #include <platform/log.h>
+#include <platform/switches.h>
 #ifdef __vita__
 #include <psp2/ctrl.h>
 #include <psp2/touch.h>
@@ -84,11 +85,13 @@ struct Chord
     uint32_t keys;
     int      button;    // -1 for none
     bool     ime;       // opens the on-screen keyboard
+    bool     drift;     // free roam's drift mode, while in free roam with free_roam_drift
 };
 
 static const Chord s_chords[] =
 {
-    { Triangle,  0, -1, true  },    // text entry
+    { Triangle,  0, -1, true,  false },    // text entry
+    { DpadRight, 0, -1, false, true  },    // drift mode
 };
 
 // How long a Select tap holds its button, enough for one game frame at 10 fps.
@@ -503,9 +506,29 @@ void setHudZones(const ZonePolygon* zones)
     s_hudZones = zones;
 }
 
+#ifdef DEV_TOOLS
+const ZonePolygon* hudZones()
+{
+    return s_hudZones;
+}
+#endif
+
 uint32_t takeWorldRequests()
 {
     return s_worldRequests.exchange(0);
+}
+
+static std::atomic<int> s_driftPresses(0);
+
+static bool driftChord()
+{
+    static const bool on = NFSU_DEV_BOOL("free_roam", true) && NFSU_DEV_BOOL("free_roam_drift", true);
+    return on && s_freeRoam;
+}
+
+int takeDriftPresses()
+{
+    return s_driftPresses.exchange(0);
 }
 
 // ---- Pad script ----
@@ -654,6 +677,8 @@ void Mapper::updateTaps(const PadSample& pad, uint64_t nowUs)
             continue;
         const bool quick = nowUs - tap.startUs <= TapMaxUs && tap.farthest <= TapMaxMove;
         tap.id = -1;
+        if (pad.touchCancelled)
+            continue;
         const float x = tap.startX * PanelWidth, y = tap.startY * PanelHeight;
         const ZonePolygon* zones = s_hudZones;
         int zone = 0;
@@ -701,12 +726,14 @@ State Mapper::update(const PadSample& pad, uint64_t nowUs)
         if (!(pressed & bit(Input(input))) || input == Select || !select)
             continue;
         const Chord* chord = findChord(Input(input));
-        if (!chord)
+        if (!chord || (chord->drift && !driftChord()))
             continue;
         m_chorded |= bit(Input(input));
         m_selectUsed = true;
         if (chord->ime)
             state.openIme = true;
+        if (chord->drift)
+            s_driftPresses.fetch_add(1);
     }
     if ((released & bit(Select)) && !m_selectUsed)
         m_selectPulseEndUs = nowUs + s_tapUs;

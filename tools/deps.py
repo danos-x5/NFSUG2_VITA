@@ -2,7 +2,7 @@
 
 python3 tools/deps.py vitasdk|llvm|packages [--download]   prints the folder used
 VitaSDK and LLVM (22.1.8 or newer) are looked for in their usual places first. packages: the launcher's VitaSDK
-libraries (curl with mbedTLS, zstd, zlib, liblzma, bzip2) in a folder of their own.
+libraries (curl with mbedTLS, zstd, zlib, liblzma, bzip2, and vita2d for the updater's helper) in a folder of their own.
 """
 import hashlib
 import json
@@ -46,7 +46,7 @@ LLVM = {
 }
 
 PACKAGES_URL = 'https://github.com/vitasdk/vitasdk-autobuild/releases/download/packages-2026.08-snapshot-20261024.61.1/'
-PACKAGES_FOLDER = 'vita-launcher-packages-20261024'
+PACKAGES_FOLDER = 'vita-launcher-packages-20261024-2'
 # Archive name, SHA-256
 PACKAGES = [
     ('curl-mbedtls-8.22.0-1-vita.pkg.tar.xz', '249b6992000b77dc2cac59feec55bea7bb892f181c03cb9d5399504290b6d30f'),
@@ -55,6 +55,7 @@ PACKAGES = [
     ('zlib-1.3.2-2-vita.pkg.tar.xz', 'e5b601fe333edb3781c0821c8ea168448d0edb0195362fb391d60e2c0e5d423c'),
     ('xz-5.8.4-1-vita.pkg.tar.xz', '94f4efe01f4f7f3c9557c9f538a9c5b2d2f59a00abed8549e4e4ed0455ff36c5'),
     ('bzip2-1.0.8-1-vita.pkg.tar.xz', '81072eb7487878d1cfede1122997644892a3f750a3e7da676d80d729f4e635d0'),
+    ('libvita2d-0.0.0.r188.ga8f15ab-1-vita.pkg.tar.xz', 'd604b050e6e445e4019258a75806f24fb325e8abb8dfdc48f6c1fbaa7346fd43'),
 ]
 
 CMAKE_VERSION = '4.5.0'

@@ -723,7 +723,7 @@ void configure(win32::WinApplication& app)
     const int trafficLevel = s_settings.url ? 0
                              : std::min(std::max(NFSU_DEV_INT("boot_traffic_level", NFSU_DEV_BOOL("boot_traffic", false) ? 1 : 0), 0), 3);
     const bool traffic = trafficLevel > 0;
-    const int opponents = s_settings.freeRoam ? 0
+    const int opponents = s_settings.freeRoam ? std::min(std::max(NFSU_DEV_INT("boot_freeroam_opponents", 0), 0), MaxOpponents)
                           : std::min(std::max(NFSU_DEV_INT("boot_opponents", s_settings.url ? UrlOpponents : s_settings.drift ? DriftOpponents : 0), 0), MaxOpponents);
     pf::logInfo("boot: direct boot into %s (boot_race=off for the front end): track %d, %d laps, car %s, %s, "
                 "%d AI opponents, traffic %s, crowd %s, intro %s, HUD %s, audio %s, seed %s 0x%08X",

@@ -1,6 +1,7 @@
 #ifndef PLATFORM_IME_H_
 #define PLATFORM_IME_H_
 
+#include <platform/imetext.h>
 #include <cstddef>
 #include <cstdint>
 
@@ -10,6 +11,12 @@ namespace pf { namespace ime {
 
 // Longest text a dialog accepts; the frontend's edit buffer holds 255 characters.
 const uint32_t MaxTextLength = 255;
+// Bytes of a result's text.
+#ifdef DEV_SETTINGS
+const uint32_t MaxTextBytes = MaxTextLength * 3;
+#else
+const uint32_t MaxTextBytes = MaxTextLength;
+#endif
 // Longest title (SCE_IME_DIALOG_MAX_TITLE_LENGTH).
 const uint32_t MaxTitleLength = 128;
 
@@ -26,10 +33,14 @@ enum Result
 // Asks the render thread to show the dialog. Title and text are null-terminated UTF-16, cut to MaxTitleLength and
 // maxLength; maxLength is clamped to 1..MaxTextLength. False while a dialog is requested, shown or its result not taken.
 bool requestOpen(const char16_t* title, const char16_t* text, uint32_t maxLength);
+#ifdef DEV_SETTINGS
+// requestOpen with every system keyboard; UTF-8 result within limits.
+bool requestOpenText(const char16_t* title, const TextLimits& limits);
+#endif
 // Aborts a requested or shown dialog; it finishes with ResultFailed unless it already had a result.
 void requestClose();
 // Returns a finished dialog's result once and frees the dialog for the next request. Confirmed text is copied to text
-// (may be null) as printable ASCII; other results leave it empty.
+// (may be null) as printable ASCII (UTF-8 after requestOpenText); other results leave it empty.
 Result takeResult(char* text, size_t size);
 
 // Render thread.

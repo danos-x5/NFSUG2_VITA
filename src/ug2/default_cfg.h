@@ -8,11 +8,8 @@ namespace ug2 {
 const char DefaultSettingsFile[] =
     "# NFS Underground 2 for the PS Vita: settings.\n"
     "# Each setting below is shown at its default. To change one, remove the # at the start of its line and\n"
-    "# edit the value, then start the game again. Delete this file to get a fresh copy. Pressing START on the\n"
-    "# start-up screen opens a menu that edits this file for you.\n"
-    "\n"
-    "# The start-up screen with its 3 second countdown (START configures, any other button skips): on or off.\n"
-    "#show_configurator_on_boot=on\n"
+    "# edit the value, then start the game again. Delete this file to get a fresh copy. The Mods and Config\n"
+    "# Manager on the game's LiveArea edits this file for you.\n"
     "\n"
     "# Frame rate: 30 locks to 30 frames a second for steady pacing, 0 unlocks it.\n"
     "#frame_rate=30\n"

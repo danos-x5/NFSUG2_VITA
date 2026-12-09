@@ -6,6 +6,7 @@
 #include "../mods/extra_options/extra_options.h"
 #include "../mods/no_visual_rep/no_visual_rep.h"
 #include "unlimiter.h"
+#include "image.h"
 #define MINI_CASE_SENSITIVE
 #include "mini/ini.h"
 #include <platform/log.h>
@@ -99,7 +100,8 @@ double value(Feature feature)
 }
 
 bool euCarsAiList = false;
-bool exoLapLimits = false, exoDriftAxB = false, exoDriftPlus = false, exoDriftNifty = false, exoDriftLevels = false,
+bool exoLapLimits = false, exoOppMinimum = false, exoOppMaximum = false, exoOppKnockout = false,
+     exoLanPlayers = false, exoDriftAxB = false, exoDriftPlus = false, exoDriftNifty = false, exoDriftLevels = false,
      exoShowOutrun = false, exoShowSubs = false, exoAnyTrack = false, exoFreeRunSelect = false,
      exoOutrunSelect = false, exoVinyls = false, exoCameras = false, exoNeon = false,
      exoLapPercent = false, exoStartingCash = false, exoUnlockAll = false,
@@ -111,9 +113,18 @@ bool unlExtraCustomization = false;
 bool unlNoTireMask = false, unlLodABrakes = false;
 
 
+// The Visual Reputation Remover's guard bytes, novisrep::CallSite and novisrep::RatingFunction.
+NFSU_TEXT_READ(0x557eeb, 1);
+NFSU_TEXT_READ(0x5234c0, 1);
+static_assert(novisrep::CallSite == 0x557eeb && novisrep::RatingFunction == 0x5234c0, "declared guard bytes");
+// ExtraOptions' MaximumLANPlayers writes its whole instruction, not only the value byte the switch reads.
+NFSU_TEXT_READ(0x4b31aa, 4);
+static_assert(LanPlayersCode == 0x4b31aa, "declared LAN players instruction");
+
 int applyPatches(uint8_t* guestBase)
 {
-    bool* const flags[] = { &euCarsAiList, &exoLapLimits, &exoDriftAxB, &exoDriftPlus, &exoDriftNifty,
+    bool* const flags[] = { &euCarsAiList, &exoLapLimits, &exoOppMinimum, &exoOppMaximum, &exoOppKnockout,
+                            &exoLanPlayers, &exoDriftAxB, &exoDriftPlus, &exoDriftNifty,
                             &exoDriftLevels, &exoShowOutrun, &exoShowSubs, &exoAnyTrack, &exoFreeRunSelect,
                             &exoOutrunSelect, &exoVinyls, &exoCameras, &exoNeon, &exoLapPercent,
                             &exoStartingCash, &exoUnlockAll, &exoRaceBarriers,
@@ -210,6 +221,39 @@ int applyPatches(uint8_t* guestBase)
             guestBase[a] = lapMax;
     exoLapLimits = present(LapMinimum) || present(LapMaximum);
     count += (present(LapMinimum) ? 5 : 0) + (present(LapMaximum) ? 4 : 0);
+
+    // ExtraOptions 5.1.0.1340 [OpponentControllers] Minimum: BYTE % 6 at 0x4B3863, and the NOPs at 0x4B3867
+    if (present(OpponentMinimum))
+    {
+        guestBase[OppMinimumByte] = byteOf(OpponentMinimum) % 6;
+        exoOppMinimum = true;
+        count += 2;
+    }
+    // ExtraOptions 5.1.0.1340 [OpponentControllers] Maximum: the NOPs at 0x4B382B, and BYTE % 6 at 0x4B3834
+    if (present(OpponentMaximum))
+    {
+        guestBase[OppMaximumByte] = byteOf(OpponentMaximum) % 6;
+        exoOppMaximum = true;
+        count += 2;
+    }
+    // ExtraOptions 5.1.0.1340 [OpponentControllers] KOEnabled: BYTE % 6 at 0x4B4075
+    if (present(OpponentKnockout))
+    {
+        guestBase[OppKnockoutByte] = byteOf(OpponentKnockout) % 6;
+        exoOppKnockout = true;
+        ++count;
+    }
+    // ExtraOptions 5.1.0.1340 [OpponentControllers] MaximumLANPlayers: BYTE % 7, below 2 -> 2; mov al, v; nop; nop
+    if (present(LanMaximumPlayers))
+    {
+        uint8_t players = byteOf(LanMaximumPlayers) % 7;
+        if (players < 2)
+            players = 2;
+        const uint8_t code[4] = { 0xb0, players, 0x90, 0x90 };
+        memcpy(guestBase + LanPlayersCode, code, sizeof(code));
+        exoLanPlayers = true;
+        ++count;
+    }
 
     // ExtraOptions 5.1.0.1340 [Drift] MaximumMultiplier: BYTE % 10, 0 -> 1; thresholds, levels and score factor
     uint8_t driftMax = byteOf(DriftMaximumMultiplier) % 10;

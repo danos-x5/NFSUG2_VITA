@@ -1,6 +1,7 @@
-// Start-up of the recompiled SPEED2.EXE: the folders, the checked executable loaded into the guest arena, the
-// display, the guest registry and file system, then the game's entry point.
+// Start-up of the recompiled SPEED2.EXE: folders, its built-in bytes in the guest arena, the display, the guest
+// registry and file system, then the entry point.
 
+#include "cloud_saves.h"
 #include "visibility.h"
 #ifdef DEV_TOOLS
 #include "../dev/draw_objects.h"
@@ -19,14 +20,20 @@
 #include "music_decode.h"
 #include "default_cfg.h"
 #include "frontend.h"
+#include "guestmodule.h"
 #include "hitch.h"
+#include "speechload.h"
 #include "textures.h"
 #include <lib/memlog.h>
 #include "offload.h"
 #ifdef DEV_TOOLS
 #include "../dev/record_test.h"
+#include "../dev/winsock_test.h"
+#include "../dev/console.h"
 #endif
+#include "../roam/game.h"
 #include "scenery.h"
+#include "onlinemenu.h"
 #include "padbind.h"
 #include "textentry.h"
 #include "language.h"
@@ -35,6 +42,7 @@
 #include "native/unlimiter_strings.h"
 #include "car_sound.h"
 #include "game_folder.h"
+#include "image.h"
 
 #include <lib/file.h>
 #include <lib/memmap.h>
@@ -111,7 +119,7 @@ const char* const CommandLine = "\"C:\\SPEED2.EXE\"";
 
 struct Folders
 {
-    std::string game;       // the game's files: SPEED2.EXE and its data folders
+    std::string game;       // the game's data folders
     std::string data;       // what the port and the game write
     std::string config;
     std::string log;
@@ -173,14 +181,14 @@ Folders folders(int argc, char** argv)
 }
 #endif
 
-// Reads the executable; only the host build checks it.
+// Developer check: the user's file instead of the built-in bytes.
 bool loadExecutable(const std::string& folder, std::vector<uint8_t>& image)
 {
     const std::string path = join(folder, ExeName);
     FILE* file = fopen(path.c_str(), "rb");
     if (!file)
     {
-        pf::logError("%s not found: copy the game folder's contents to %s/", path.c_str(), folder.c_str());
+        pf::logError("%s not found (exe_from_file=on)", path.c_str());
         return false;
     }
     fseek(file, 0, SEEK_END);
@@ -194,34 +202,18 @@ bool loadExecutable(const std::string& folder, std::vector<uint8_t>& image)
         pf::logError("%s: reading %u bytes failed", path.c_str(), unsigned(image.size()));
         return false;
     }
-#ifdef __vita__
-    // The sections are mapped by file offset: a shorter file is padded so that never reads past its end.
-    if (image.size() < ug2::layout::exeSize)
-        image.resize(ug2::layout::exeSize);
-    pf::logInfo("%s: %u bytes", path.c_str(), unsigned(size));
-    return true;
-#else
     const std::string hash = pf::sha256Hex(image.data(), image.size());
-    if (image.size() != ug2::layout::exeSize)
+    if (image.size() != ug2::layout::exeSize || hash != ug2::layout::exeSha256)
     {
-        pf::logError("%s: %u bytes, SHA-256 %s; the code was generated from %u bytes, SHA-256 %s, and a file of "
-                     "another size cannot be mapped", path.c_str(), unsigned(image.size()), hash.c_str(),
-                     unsigned(ug2::layout::exeSize), ug2::layout::exeSha256);
+        pf::logError("%s: %u bytes, SHA-256 %s; the code was generated from %u bytes, SHA-256 %s", path.c_str(),
+                     unsigned(image.size()), hash.c_str(), unsigned(ug2::layout::exeSize), ug2::layout::exeSha256);
         return false;
     }
-    if (hash != ug2::layout::exeSha256)
-    {
-        pf::logError("Hash check against SPEED2.EXE failed. Ensure that this is the original SPEED2.EXE version 1.2. "
-                     "Modified versions may not work at all or result in crashes and performance issues in game. "
-                     "(%s: SHA-256 %s, expected %s)", path.c_str(), hash.c_str(), ug2::layout::exeSha256);
-        return true;
-    }
-    pf::logInfo("%s: %u bytes, SHA-256 %s", path.c_str(), unsigned(image.size()), hash.c_str());
+    pf::logInfo("%s: %u bytes, SHA-256 %s (exe_from_file=on)", path.c_str(), unsigned(image.size()), hash.c_str());
     return true;
-#endif
 }
 
-// Headers and section data at their guest addresses, zero-filled to size.
+// A file image's headers and sections at their guest addresses.
 std::vector<win32::Section> imageSections(const std::vector<uint8_t>& image)
 {
     std::vector<win32::Section> sections;
@@ -232,6 +224,32 @@ std::vector<win32::Section> imageSections(const std::vector<uint8_t>& image)
         sections.push_back(win32::Section{ image.data() + s.fileOffset, s.address, std::min(s.rawSize, size) });
         sections.push_back(win32::Section{ nullptr, s.address, size });
     }
+    return sections;
+}
+
+// Inflates the built-in executable bytes into the zeroed guest arena.
+bool inflateImage()
+{
+    if (!win32::g_guestBase)
+        return true;
+    std::vector<ug2::image::Range> ranges;
+    for (const ug2::layout::ImageRange& r : ug2::layout::imageRanges)
+        ranges.push_back(ug2::image::Range{ r.address, r.size });
+    std::string error;
+    if (ug2::image::inflate(win32::g_guestBase, ug2::layout::imageCompressed, ug2::layout::imageCompressedBytes,
+                            ranges.data(), ranges.size(), &error))
+        return true;
+    pf::logError("built-in %s: %s", ExeName, error.c_str());
+    return false;
+}
+
+// The guest ranges of the built-in image, already in place.
+std::vector<win32::Section> bakedSections()
+{
+    std::vector<win32::Section> sections;
+    sections.push_back(win32::Section{ nullptr, ug2::layout::imageBase, ug2::layout::headerSize });
+    for (const ug2::layout::ImageSection& s : ug2::layout::sections)
+        sections.push_back(win32::Section{ nullptr, s.address, std::max(s.virtualSize, s.rawSize) });
     return sections;
 }
 
@@ -309,9 +327,28 @@ int main(int argc, char** argv)
 #endif
 
     std::vector<uint8_t> image;
-    if (!loadExecutable(f.game, image))
-        pf::fatal("%s is missing or not the build the code was generated from (see the log)", ExeName);
-    std::vector<win32::Section> sections = imageSections(image);
+    std::vector<win32::Section> sections;
+    const bool fromFile = NFSU_DEV_BOOL("exe_from_file", false);
+    if (fromFile)
+    {
+        if (!loadExecutable(f.game, image))
+            pf::fatal("%s is missing or not the build the code was generated from (see the log)", ExeName);
+        sections = imageSections(image);
+    }
+    else
+    {
+        if (!inflateImage())
+            pf::fatal("the copy of %s built into the game is damaged (see the log)", ExeName);
+        sections = bakedSections();
+#ifdef DEV_TOOLS
+        ug2::image::checkJumpTables(win32::g_guestBase);
+#endif
+        struct stat info;
+        pf::logInfo("%s: built in (%u bytes in %u ranges from %u, SHA-256 %s)%s", ExeName,
+                    unsigned(ug2::layout::imageBytes), unsigned(ug2::layout::imageRangeCount),
+                    unsigned(ug2::layout::imageCompressedBytes), ug2::layout::exeSha256,
+                    stat(join(f.game, ExeName).c_str(), &info) == 0 ? "; the game folder's copy is not used" : "");
+    }
     if (!pf::gxm::Device::get().init())
         pf::fatal("graphics initialisation failed");
     if (NFSU_DEV_BOOL("gxm_program_list", true))
@@ -320,6 +357,7 @@ int main(int argc, char** argv)
     win32::File::setDataDirectory((f.data + "/").c_str());
     win32::File::setCdDirectory((f.game + "/").c_str());
     win32::File::setOverlay(ug2::overlay::hostFiles());
+    ug2::cloud::configureGame(f.data);
     win32::registry::load(join(f.data, "registry.txt").c_str());
     ug2::language::configure(f.game);
     win32::kernel32::setModulePath(GuestExePath);
@@ -336,15 +374,21 @@ int main(int argc, char** argv)
                                   ug2::modrt::unlExtraCustomization);
         ug2::unlimiter::strings::install(app);
         ug2::carsound::configure(f.game, (new win32::MemMap(ug2::carsound::blockBytes()))->getBlockStart());
+#ifdef DEV_TOOLS
+        ug2::console::configure(app);
+#endif
+        ug2::guestmodule::install(&app, f.game);
         ug2::mixer::configure(app);
         ug2::cull::configure(app);
         ug2::mixstats::configure(app);
         ug2::split::configure(app);
         ug2::sndq::configure(app);
         ug2::music::configure(app);
+        ug2::speechload::configure(app);
         ug2::boot::configure(app);
         ug2::textentry::configure(app);
         ug2::padbind::configure(app);
+        ug2::onlinemenu::configure(app);
         ug2::hitch::configure(app);
         ug2::textures::configure(app);
         win32::memlog::configure(ug2::frontend::frameCounter);
@@ -357,10 +401,20 @@ int main(int argc, char** argv)
             ug2::visibility::g_on = false;
         if (NFSU_DEV_BOOL("d3d_record_test", false))
             ug2::dev::recordTest();
+        if (NFSU_DEV_BOOL("winsock_test", false))
+            ug2::dev::winsockTest(app);
 #endif
         ug2::movies::configure(app);
+        roam::game::boot(f.game, &app);
         if (!win32::File::setCurrentDirectory(GuestGameFolder))
             pf::fatal("%s (the game folder) is missing", GuestGameFolder);
+#ifdef DEV_TOOLS
+        if (!fromFile)
+        {
+            ug2::image::checkUnbakedText(win32::g_guestBase);
+            ug2::image::guardText(win32::g_guestBase);
+        }
+#endif
         app.execute();
         ug2::sndq::shutdown();
         // The deferred device calls finish before the application goes.

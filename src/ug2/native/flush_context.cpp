@@ -5,6 +5,7 @@
 #include <platform/cores.h>
 #include <platform/log.h>
 #include <platform/perf.h>
+#include <platform/switches.h>
 #include <platform/sync.h>
 #include <platform/time.h>
 
@@ -180,7 +181,7 @@ namespace
 {
 
 const uint32_t RingSize = 64;
-const int WorkerPriority = pf::Thread::PriorityHigh + 8;    // below the audio and render threads (64)
+const int WorkerPriority = pf::Thread::PriorityHigh + 10;   // below the audio, render, mixer and snd_callbacks threads (72)
 const uint32_t WorkerStack = 256 * 1024;
 
 Context* s_ring[RingSize];
@@ -256,6 +257,13 @@ int workerEntry(void*)
         static const int delay = pf::Config::getInt("offload_worker_delay", 0);
         if (delay > 0)
             pf::sleepMs(uint32_t(delay));
+#endif
+#ifdef DEV_TOOLS
+        static const int jitter = NFSU_DEV_INT("offload_worker_jitter_ms", 0);
+        static uint32_t seed = 0x6d2b79f5u;
+        seed = seed * 1664525u + 1013904223u;
+        if (jitter > 0 && (seed >> 28) < 6)
+            pf::sleepMs((seed >> 8) % uint32_t(jitter + 1));
 #endif
         if (claim(*job))
             runClaimed(*job);

@@ -13,4 +13,5 @@ To add, port or fix a PC mod feature (for example an NFSU2 Extra Options setting
   - other code changes go in a native override.
 - Check for conflicts with the cfg, the port's natives and other mods. If there are any, ask the user.
 - Replicate the mod exactly, switched only by its ini key and editable in the Mods tab.
+- A mod is one folder in `src/mods` and one line in `src/mods/list.def`: [docs/adding-a-mod.md](docs/adding-a-mod.md).
 - Tag every change `// {Mod} {version} [{Section}] {Key}`.

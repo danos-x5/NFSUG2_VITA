@@ -13,6 +13,7 @@
 #include <winapi/d3d9_native.h>
 #include <winapi/wrapper.h>
 #include <platform/log.h>
+#include <platform/overlay.h>
 #include <platform/render.h>
 #include <algorithm>
 #include <atomic>
@@ -291,6 +292,7 @@ Object* lookup(x86::reg32 guest);
 void initInterfaces(WinApplication* app);
 
 class Device;
+class Texture;
 
 namespace bridge
 {
@@ -304,6 +306,10 @@ extern bool g_deferDeletes;
 // Segments opened and not yet closed; effect stores are not skipped while any is.
 extern uint32_t g_pendingSegments;
 extern void (*g_frameHook)(uint32_t frame);
+extern const Object* g_rewritten;
+extern bool g_lazyReads;
+// Game thread: a lock of level 0 was not read back.
+void lazyLocked(Texture* texture, bool locked);
 void deleteAtJoin(Object* object);
 // One segment less pending; the last one deletes what waited. Game thread.
 void joinDeletes();
@@ -506,6 +512,16 @@ public:
     Surface* surface(WinApplication* app, uint32_t face, uint32_t level);
     // Game thread, once per frame: drops kept linear copies over the byte cap whose uploads are finished.
     static void trimKept();
+    // Drops finished kept levels for a largestKB runtime block.
+    static uint32_t dropKeptFor(uint32_t largestKB);
+    // Level 0's lock, taken out of the texture and put back (bridge::Held).
+    MemMap* locked() const                      { return m_locks[0]; }
+    MemMap* detach(uint32_t* ticket, bool* unread, uint32_t level = 0);
+    void readLazy();
+    void beginRead()                            { m_reading.fetch_add(1, std::memory_order_relaxed); }
+    void readDetached(MemMap* memory);          // any thread, once after beginRead
+    MemMap* lockDetached(bool rewrite, uint32_t* ticket, bool* unread, uint32_t level = 0);
+    void attach(MemMap* memory, uint32_t ticket, bool written, uint32_t level = 0);
 
     HRESULT GetDevice(WinApplication* app, x86::CPU& cpu, x86::reg32* device);
     DWORD SetPriority(WinApplication* app, x86::CPU& cpu, DWORD priority);
@@ -551,6 +567,8 @@ private:
     std::vector<Surface*>   m_surfaces;
     bool                    m_opaque = false;   // copied from the back buffer, which has no alpha
     bool                    m_proxy = false;
+    bool                    m_lazy = false;     // level 0 is locked and not read back (bridge::setLazyReads)
+    std::atomic<uint32_t>   m_reading{0};       // readDetached to come
     Texture*                m_lender = nullptr;     // proxy: holds one reference
 };
 
@@ -1449,6 +1467,9 @@ private:
     void recordWords(uint32_t header, const void* payload, uint32_t words);
     void recordDrawCall();
     void submit();
+#ifdef DEV_SETTINGS
+    void recordOverlay(const render::OverlaySource* source);
+#endif
 public:
     // Shows the frame recorded so far; false when there is none.
     bool showEarly(WinApplication* app, x86::CPU& cpu, uint32_t* frameIndex);

@@ -52,6 +52,7 @@ const controls::KeyCode KeyEnd = { 0x23, 0x4F, true };
 
 // The pump runs on the message thread, at frames and in polls; s_mutex guards everything below.
 pf::LwMutex             s_mutex("input");
+std::atomic<unsigned>   s_frontTouches{0};
 controls::Mapper        s_mapper;
 controls::State         s_state;
 uint32_t                s_keysDown;         // controls::Key bits posted down
@@ -70,6 +71,22 @@ std::atomic<float>      s_leftStick[2];     // the last pump's left stick
 std::atomic<bool>       s_touchBlocked;     // setTouchBlocked
 std::atomic<uint32_t>   s_lastInputs;       // the last pump's inputs, injected included
 controls::PadSample     s_injected;         // setInjectedPad
+std::atomic<uint32_t>   s_runtimeKeys{0};   // setRuntimeKeys
+std::atomic<uint32_t>   s_runtimePad{0};    // setRuntimePad
+std::atomic<bool>       s_muted{false};     // setPlayerMuted
+Gamepad::PadFilter      s_padFilter;        // not guarded: set before the game starts
+#ifdef DEV_TOOLS
+Gamepad::ConsolePad     s_consolePad;       // not guarded: set before the game starts
+Gamepad::ConsoleRaw     s_consoleRaw;
+#endif
+#ifdef DEV_SETTINGS
+Gamepad::TouchFilter    s_touchFilter;      // not guarded: set before the game starts
+Gamepad::ChatTaker      s_chatTaker;        // not guarded: set before the game starts
+bool                    s_chatWanted;       // requestChat
+bool                    s_imeForChat;       // on-screen keyboard open for requestChat
+char16_t                s_chatTitle[pf::ime::MaxTitleLength + 1];
+pf::ime::TextLimits     s_chatLimits;
+#endif
 Gamepad::Touch          s_touch;            // getTouch
 bool                    s_touchSeen;
 int                     s_touchId = -1;     // the finger driving the mouse, -1 for none
@@ -222,10 +239,19 @@ void openIme(bool forField)
 
 void updateIme()
 {
-    char text[pf::ime::MaxTextLength + 1];
+    char text[pf::ime::MaxTextBytes + 1];
     const pf::ime::Result result = pf::ime::takeResult(text, sizeof(text));
     if (result == pf::ime::ResultPending)
         return;
+#ifdef DEV_SETTINGS
+    if (s_imeForChat)
+    {
+        s_imeOpen = s_imeForChat = false;
+        if (result == pf::ime::ResultConfirmed && s_chatTaker)
+            s_chatTaker(text);
+        return;
+    }
+#endif
     const bool field = s_imeForField;
     s_imeOpen = false;
     s_imeForField = false;
@@ -264,7 +290,26 @@ void pump()
 {
     const uint64_t now = pf::ticksUs();
     controls::PadSample pad = controls::readPad();
-    pad.inputs |= s_injected.inputs;
+#ifdef DEV_TOOLS
+    if (s_consolePad)
+        s_consolePad(pad, now);
+#endif
+    if (pad.touchCount || s_injected.touchCount)
+        s_frontTouches.fetch_add(1, std::memory_order_relaxed);
+    if (s_muted.load(std::memory_order_relaxed))
+        pad = controls::PadSample();
+#ifdef DEV_SETTINGS
+    if (s_imeForChat)
+    {
+        if (s_padFilter)
+            s_padFilter(0, now);
+        memset(pad.sticks, 0, sizeof(pad.sticks));
+    }
+    else
+#endif
+    if (s_padFilter)
+        pad.inputs = s_padFilter(pad.inputs, now);
+    pad.inputs |= s_injected.inputs | s_runtimePad.load(std::memory_order_relaxed);
     for (int i = 0; i < 4; ++i)
         if (s_injected.sticks[i] != 0.0f)
             pad.sticks[i] = s_injected.sticks[i];
@@ -278,6 +323,10 @@ void pump()
         memcpy(pad.touches, s_injected.touches, sizeof(pad.touches));
         pad.touchCount = s_injected.touchCount;
     }
+#ifdef DEV_SETTINGS
+    if (s_touchFilter)
+        s_touchFilter(pad, now, s_imeOpen);
+#endif
     const uint32_t pressed = pad.inputs & ~s_padInputs;
     s_padInputs = pad.inputs;
     controls::State state = s_mapper.update(pad, now);
@@ -286,8 +335,17 @@ void pump()
                                        controls::bit(controls::RearL3) | controls::bit(controls::RearR3));
     else
         s_releaseWait &= pad.inputs;
-    const bool busy = s_imeOpen || !s_typing.empty() || s_releaseWait != 0;
+    // Muted (the runtime drives the menus): no keyboard opens for a field the runtime fills itself.
+    const bool typing = s_imeOpen || !s_typing.empty() || s_releaseWait != 0;
+    const bool busy = typing || s_muted.load(std::memory_order_relaxed);
     trackTouch(pad, busy);
+#ifdef DEV_SETTINGS
+    if (s_chatWanted && !busy && !s_field.active)
+        s_imeOpen = s_imeForChat = pf::ime::requestOpenText(s_chatTitle, s_chatLimits);
+    s_chatWanted = false;
+    if (s_imeForChat)
+        state.openIme = false;
+#endif
     if (!busy && s_field.active && !s_field.shown)
     {
         openIme(true);
@@ -307,7 +365,7 @@ void pump()
     }
     if (s_field.active)
         state.buttons &= ~(controls::buttonMask(controls::Circle) | controls::buttonMask(controls::Cross));
-    if (busy)
+    if (typing)
     {
         state.buttons = 0;
         state.keys = 0;
@@ -315,7 +373,7 @@ void pump()
             state.pov[h] = -1;
         memset(state.axes, 0, sizeof(state.axes));
     }
-    postKeys(s_field.active ? state.keys : 0);
+    postKeys((s_field.active ? state.keys : 0) | s_runtimeKeys.load(std::memory_order_relaxed));
     if (s_imeOpen)
         updateIme();
     typeNext(now);
@@ -458,6 +516,10 @@ void Gamepad::getState(x86::reg32* buttons, x86::sreg32 (&axes)[controls::AxisCo
     *buttons = state.buttons;
     if (s_pollHook)
         s_pollHook(buttons, &pov[0]);
+#ifdef DEV_TOOLS
+    if (s_consoleRaw)
+        *buttons |= s_consoleRaw(pf::ticksUs());
+#endif
     for (int axis = 0; axis < controls::AxisCount; ++axis)
     {
         const AxisProperties& properties = m_axisProperties[axis];
@@ -471,6 +533,64 @@ void Gamepad::setPollHook(PollHook hook)
 {
     s_pollHook = hook;
 }
+
+void Gamepad::setRuntimeKeys(uint32_t keys)
+{
+    s_runtimeKeys.store(keys, std::memory_order_relaxed);
+}
+
+void Gamepad::setRuntimePad(uint32_t inputs)
+{
+    s_runtimePad.store(inputs, std::memory_order_relaxed);
+}
+
+void Gamepad::setPlayerMuted(bool muted)
+{
+    s_muted.store(muted, std::memory_order_relaxed);
+}
+
+void Gamepad::setPadFilter(PadFilter filter)
+{
+    s_padFilter = filter;
+}
+
+#ifdef DEV_TOOLS
+void Gamepad::setConsole(ConsolePad pad, ConsoleRaw raw)
+{
+    s_consolePad = pad;
+    s_consoleRaw = raw;
+}
+#endif
+
+#ifdef DEV_SETTINGS
+void Gamepad::setTouchFilter(TouchFilter filter)
+{
+    s_touchFilter = filter;
+}
+
+void Gamepad::requestChat(const char16_t* title, const pf::ime::TextLimits& limits)
+{
+    uint32_t length = 0;
+    for (; title[length] && length < pf::ime::MaxTitleLength; ++length)
+        s_chatTitle[length] = title[length];
+    s_chatTitle[length] = 0;
+    s_chatLimits = limits;
+    s_chatWanted = true;
+}
+
+void Gamepad::cancelChat()
+{
+    pf::LwLockGuard lock(s_mutex);
+    s_chatWanted = false;
+    if (s_imeForChat)
+        pf::ime::requestClose();
+}
+
+void Gamepad::setChatTaker(ChatTaker taker)
+{
+    s_chatTaker = taker;
+}
+#endif
 
 void Gamepad::setInjectedPad(const controls::PadSample& pad)
 {
@@ -496,6 +616,11 @@ void Gamepad::getPad(uint32_t* inputs, float (&sticks)[4])
 void Gamepad::getFixedRightStick(float* x, float* y)
 {
     controls::fixedShape(s_rightStick[0], s_rightStick[1], x, y);
+}
+
+unsigned Gamepad::frontTouches()
+{
+    return s_frontTouches.load(std::memory_order_relaxed);
 }
 
 void Gamepad::setTouchBlocked(bool blocked)

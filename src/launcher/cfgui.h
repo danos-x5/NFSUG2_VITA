@@ -1,9 +1,10 @@
 #ifndef UG2_CFGUI_H_
 #define UG2_CFGUI_H_
 
-// The start-up screen and the settings manager: input, state and drawing into a plain pixel buffer, with no
-// platform calls, so the host tests can drive and render it.
+// Settings (the configurator, with its Update tab) and the start-up screen: input, state and drawing into a plain
+// pixel buffer, with no platform calls, so the host tests can drive and render them.
 
+#include "online_set.h"
 #include <platform/cfgfile.h>
 #include <platform/settings.h>
 #include <cstdint>
@@ -25,6 +26,7 @@ struct Input
     uint32_t buttons = 0;
     int      stickX = 128;      // left stick, 0..255
     int      stickY = 128;
+    int      rightY = 128;      // right stick: scrolls the Online tab's list of changes
     bool     touch = false;     // a finger on the front screen, at touchX, touchY in 960x544
     int      touchX = 0;
     int      touchY = 0;
@@ -38,6 +40,14 @@ struct Rect
 Rect buttonRect(int which);     // 0 Cancel, 1 Save
 Rect choiceRect(int which);     // in a pop-up: 0 Go Back, 1 OK
 Rect okRect(int which);         // a pop-up with OK alone, for any which
+Rect updaterButtonRect();       // the Update tab's Download
+Rect activateButtonRect();      // the Online tab's Activate online capabilities
+Rect keyboardButtonRect(int which);     // 0 Cancel, 1 Check name or Save; above the system's keyboard
+
+#ifdef DEV_TOOLS
+// Remote console: each text drawn, with its box; null when unused.
+extern void (*g_textSink)(int x, int y, int width, int height, const std::string& text);
+#endif
 
 // 0xAABBGGRR: R, G, B, A in memory, the Vita display's A8B8G8R8.
 struct Canvas
@@ -80,7 +90,6 @@ void closeSystemFont();
 const int MaxPopupLines = 8;
 const int Width = 960;
 const int Height = 544;
-const uint64_t SplashUs = 3000000;
 const uint64_t DefaultsHoldUs = 3000000;    // Select held this long sets the tab to its defaults
 
 // One mod the Mods tab offers.
@@ -111,7 +120,13 @@ struct ModView
     std::string downloadName;           // the files, named in the download pop-up
     std::string downloadFrom;           // their host, credited in the pop-ups; empty: the internet
     uint64_t downloadSpace = 0;         // free bytes a download needs; 0: its files cannot be downloaded
+    int onlineRule = -1;                // its line in online::compiled(), -1 none
+    double onlineAbsent = 0;            // what the key left out counts as for the online set
 };
+
+// The unmet online requirements with the mods at values (one per view).
+std::vector<std::string> onlineUnmet(const std::vector<ModView>& views, const std::vector<std::string>& values,
+                                     const online::Published& published, const char* version);
 
 // The Mods tab's value text: "%g" of a number.
 std::string formatModValue(double value);
@@ -180,21 +195,184 @@ public:
     virtual void finish() = 0;
 };
 
-// Launch: nothing more to show. ConfirmDownload to DownloadError: a mod's files being fetched.
-enum class Screen { Splash, Manager, ConfirmCancel, ConfirmSave, Launch, ConfirmDownload, Downloading, ConfirmStop,
-                    DownloadError };
-enum class Tab { Mods, Config };
-enum class Outcome { Running, Boot, SaveAndBoot };
+// Closed: nothing more to show. ConfirmDownload to DownloadError: a mod's files being fetched.
+// Updating and UpdateError: the Update tab's install. ConfirmActivate to ActivateError: the Online tab's Activate.
+// Keyboard to NameResult: the Online tab's username; AccountOffer to AccountResult: its nfsu2.xyz account.
+enum class Screen { Manager, ConfirmCancel, ConfirmSave, Closed, ConfirmDownload, Downloading, ConfirmStop,
+                    DownloadError, Updating, UpdateError, ConfirmActivate, Activating, ActivateError,
+                    Keyboard, NameChecking, NameResult, AccountOffer, AccountWorking, AccountResult };
+// The updater (CMake NFSU_UPDATER, dormant): without it no Update tab and no update checks.
+#ifdef NFSU_UPDATER
+const bool UpdaterBuilt = true;
+#else
+const bool UpdaterBuilt = false;
+#endif
+// nfsu2.xyz accounts and cloud saves (CMake NFSU_XYZ_ACCOUNTS): without them a username free at nfsu2.xyz is enough.
+#ifdef NFSU_XYZ_ACCOUNTS
+const bool AccountsBuilt = true;
+#else
+const bool AccountsBuilt = false;
+#endif
+enum class Tab { Mods, Config, Online, Update };
+const int TabCount = UpdaterBuilt ? 4 : 3;
+
+// The Update tab's install, from Download to the updater app; the PS button is locked while Updating.
+enum class UpdateStage { Download, Extract, Helper, Ready, Failed, Cancelled };
+enum class UpdateState { Unavailable, Checking, Latest, Available, CheckFailed };
+
+// The Online tab's network work, off the drawing thread; the launcher's is launcher::OnlineWorker.
+class OnlineNet
+{
+public:
+    struct Status
+    {
+        bool xyz = false;               // the ping is nfsu2.xyz's, not our own server's
+        unsigned pings = 0;             // pings finished
+        bool reachable = false;         // the last one answered
+        int pingMs = 0;
+        unsigned checks = 0;            // update checks finished
+        bool published = false;         // the last good check carried the online values
+        online::Published values;
+        std::string checkError;         // the last check's, empty when it worked
+        bool available = false;         // the last good check offers a newer version
+        std::string latest;             // that check's version
+        std::vector<std::string> notes; // and its release notes
+    };
+    struct Install
+    {
+        UpdateStage stage = UpdateStage::Download;
+        uint64_t done = 0, total = 0;
+        std::string error;              // when Failed
+    };
+
+    virtual ~OnlineNet() {}
+    // Each starts one unless one is running.
+    virtual void ping() = 0;
+    virtual void checkUpdates() = 0;
+    virtual Status status() = 0;
+    // Installs the last good check's update.
+    virtual void install() = 0;
+    virtual Install installStatus() = 0;
+    virtual void cancelInstall() = 0;
+};
+const uint64_t OnlinePingEveryUs = 5000000;
+const uint64_t OnlineCheckEveryUs = 60000000;
+const uint64_t ActivateCheckWaitUs = 15000000;    // Activate waits this long for a running update check
+enum class Outcome { Running, Close, SaveAndClose, Update };    // Update: installed, start the updater app
+
+// What nfsu2.xyz last said of a username. Free: nobody claimed it; Yours: the passphrase did.
+enum class NameState { Unknown, Checking, Yours, Taken, NotAllowed, Limited, NoConnection, Free };
+// The passphrase's key for nfsu2.xyz: Making on the worker; Unavailable: no PBKDF2 in this build.
+enum class PassState { None, Invalid, Making, Ready, Failed, Unavailable };
+// An nfsu2.xyz account being made or signed into, and how it ended.
+enum class AccountStep { None, Creating, Created, NeedsBrowser, Verifying, Verified, WrongPassphrase, NotClaimed, Taken,
+                         Limited, NoConnection, Failed };
+
+// The Online tab's username and passphrase, saved apart from the edits; the launcher's is launcher::OnlineNames.
+class Usernames
+{
+public:
+    struct View
+    {
+        std::string name;               // empty: none could be made
+        bool automatic = false;
+        NameState state = NameState::Unknown;   // of name
+        std::string problem;            // what stops online play, else empty
+        std::string error;              // the last write's
+        std::string notice;             // an automatic name nfsu2.xyz turned down, and the new one
+        std::string cfgName;            // revived_name as saved; empty: the automatic name
+        PassState pass = PassState::None;
+        unsigned answers = 0;           // of choose()
+        std::string wanted;             // the last one chosen
+        NameState answer = NameState::Unknown;  // and what became of it
+        bool account = false;           // the passphrase's claim of name is confirmed
+        std::string phrase;             // revived_passphrase as saved, shown in plain text
+        AccountStep step = AccountStep::None;   // of the last createAccount or signIn
+        unsigned accountAnswers = 0;
+        std::string accountName;        // its name
+    };
+
+    virtual ~Usernames() {}
+    virtual View view() = 0;
+    // Asks nfsu2.xyz once; a claimed automatic name changes.
+    virtual void verify() = 0;
+    // Asks for another name; kept unless refused.
+    virtual void choose(const std::string& name) = 0;
+    // A new automatic name at once.
+    virtual bool makeNew(std::string* error) = 0;
+    // Saves revived_passphrase ("" removes it) and makes its key.
+    virtual void setPassphrase(const std::string&) {}
+    // A new passphrase claims the free name; kept on success.
+    virtual void createAccount(const std::string&) {}
+    // Kept when nfsu2.xyz says the passphrase owns the name.
+    virtual void signIn(const std::string&, const std::string&) {}
+};
+const char* const AccountMissing = "No nfsu2.xyz account is set up";
+const char* const NameUnchecked = "The username is not checked at nfsu2.xyz yet";
+
+// The system's keyboard over the screen; the launcher's is launcher::VitaKeyboard.
+class Keyboard
+{
+public:
+    enum class Event { None, Text, Enter, Closed };     // Closed: gone, by its own key or by the system
+
+    virtual ~Keyboard() {}
+    virtual bool open(const std::string& text, unsigned maxLength, std::string* error) = 0;
+    // Once a frame; the text one byte a character.
+    virtual Event poll(std::string* text, int* caret) = 0;
+    virtual void close() = 0;
+};
+const uint64_t KeyboardQuietUs = 300000;    // after it, buttons and touches do nothing for this long
+
+class Configurator;
+// Writes the unsaved edits before an install; the launcher's is launcher::save.
+class Saver
+{
+public:
+    virtual ~Saver() {}
+    virtual bool save(const Configurator& ui, std::string* error) = 0;
+};
+
+// The game folder's file saying an activation goes on after the update's relaunch.
+class ActivationMarker
+{
+public:
+    virtual ~ActivationMarker() {}
+    virtual bool set(bool on, std::string* error) = 0;
+};
+
+// What Activate online capabilities will do. An update comes alone: the new version plans the rest by its own rules.
+struct ActivationPlan
+{
+    bool update = false;
+    std::string updateTo;                   // the version, empty when no check has named one yet
+    std::vector<std::string> modValues;     // "<setting>: <current> -> <required>"
+    std::vector<std::string> downloads;     // "<files> files, N MB"
+    std::vector<std::string> configValues;  // "<key>: <current> -> <required>"
+    std::vector<std::string> username;      // "<name> -> a new one", when it stops online play
+    bool empty() const
+    {
+        return !update && modValues.empty() && downloads.empty() && configValues.empty() && username.empty();
+    }
+};
+struct PlanLine
+{
+    std::string text;
+    bool heading;
+};
+const uint64_t ScrollEveryUs = 120000;
+const char* const AfterUpdateLine = "Any other changes for online play are made after the update.";
+enum class ActivateStep { Save, Update, Download, Values, Done };
 
 class Configurator
 {
 public:
     Configurator(const std::string& cfgText, const std::vector<ModView>& mods, const char* version,
                  const std::string& registryText = std::string());
+    ~Configurator();
 
-    // Starts the splash timer; splash=false opens the manager directly.
-    void begin(uint64_t nowUs, bool splash = true);
-    Outcome update(const Input& input, uint64_t nowUs);
+    void begin(uint64_t nowUs);
+    Outcome update(const Input& given, uint64_t nowUs);
     void draw(Canvas& canvas, const Font& font) const;
 
     Screen screen() const { return m_screen; }
@@ -224,6 +402,48 @@ public:
 
     // Null: every switch just toggles, as before.
     void setModFiles(ModFiles* files) { m_files = files; }
+    // The saved or shipped online values, and the network; null: no pings or checks.
+    void setOnline(const online::Published& published, OnlineNet* net);
+    // Null: no username row.
+    void setUsernames(Usernames* names);
+    const Usernames::View& username() const { return m_name; }
+    // Null: the username cannot be edited.
+    void setKeyboard(Keyboard* keyboard) { m_keyboard = keyboard; }
+    // The typed text; a passphrase masked.
+    std::string keyboardText() const;
+    bool passphraseKeyboard() const { return m_forPassphrase; }
+    // The account screens' message; where the passphrase is kept.
+    std::string accountText() const;
+    std::string phraseFileLine() const;
+    // Why the typed text is no username or passphrase, else empty.
+    std::string keyboardProblem() const;
+    std::string keyboardNote() const;                       // the line under the typed name
+    void selectTab(Tab tab);
+    // With the unsaved edits: the online set's unmet requirements, then also online_features and the server.
+    std::vector<std::string> onlineUnmet() const;
+    std::vector<std::string> onlineProblems() const;
+    bool onlineReady() const { return onlineProblems().empty(); }
+    const OnlineNet::Status& onlineStatus() const { return m_netStatus; }
+    bool updateRequired() const;                            // the online set asks for a newer version
+    UpdateState updateState() const;
+    void setUpdateNotice(const std::string& text, bool good);   // the last update's result
+    void setSaver(Saver* saver) { m_saver = saver; }
+    void setActivationMarker(ActivationMarker* marker) { m_marker = marker; }
+    ActivationPlan activationPlan() const;
+    bool activationNeeded() const { return !activationPlan().empty(); }
+    // The plan as the Online tab lists it.
+    std::vector<PlanLine> planLines() const;
+    int onlineScroll() const { return m_onlineScroll; }     // first list line shown
+    int planLinesShown() const;                             // rows that fit above the Activate button
+    int planScrollMax() const;                              // 0 when the list fits in one or two columns
+    // After the update's relaunch: the rest, without another update.
+    void continueActivation() { m_continueActivation = true; }
+    bool saveEdits(std::string* error);                     // true with nothing to save
+    ActivateStep activateStep() const { return m_actStep; }
+    std::string activateDetail() const { return m_errorDetail; }  // ActivateError's second line
+    void markSaved();                                       // the edits are written: they become the start values
+    const OnlineNet::Install& installStatus() const { return m_install; }
+    bool cancelRequested() const { return m_cancelUpdate; }
     std::string popupText() const;                          // the download screens' message, else empty
     std::string componentText() const;                      // the component pop-up's
     std::vector<std::string> popupLines(const Font& font) const;    // as drawn, at most MaxPopupLines of them
@@ -232,6 +452,10 @@ public:
     bool progressPrompt() const { return !m_stopping && !m_complete; }    // Circle Cancel under the bar
 
     void selectKey(const char* key);                        // tests and screenshots; shows dev settings if needed
+#ifdef DEV_TOOLS
+    // Remote console: the tab's rows as name and value.
+    std::vector<std::pair<std::string, std::string>> shownRows() const;
+#endif
     void setConfigFile(const std::string& path, pf::cfgfile::FileState state, const std::string& warning);
     // The file the tab edits, with "(not created yet)" or "(unreadable)"; empty when unknown.
     std::string fileLine() const;
@@ -278,8 +502,11 @@ private:
     };
 
     int rowCount() const;
-    Row& configRow(int index) { return m_rows[m_configView[index]]; }
-    const Row& configRow(int index) const { return m_rows[m_configView[index]]; }
+    const std::vector<int>& rowView() const { return m_tab == Tab::Online ? m_onlineView : m_configView; }
+    Row& configRow(int index) { return m_rows[rowView()[index]]; }
+    const Row& configRow(int index) const { return m_rows[rowView()[index]]; }
+    bool tabShows(const Row& row) const { return (row.group == pf::SettingGroup::Online) == (m_tab == Tab::Online); }
+    void pollOnline(uint64_t nowUs);
     bool heading(int index) const;
     void rebuild();
     void toggleShow();
@@ -294,13 +521,52 @@ private:
     bool repeat(uint32_t held, uint32_t button, uint64_t nowUs);
 
     int drawHints(Painter& p, bool draw) const;     // returns where the hints end
-    void drawSplash(Painter& p) const;
     void drawManager(Painter& p) const;
     void drawConfigRows(Painter& p) const;
     void drawModRows(Painter& p) const;
+    void drawOnline(Painter& p) const;
+    void drawUpdate(Painter& p) const;
+    void drawUpdating(Painter& p) const;
+    void drawActivating(Painter& p) const;
+    void drawUsernameRow(Painter& p) const;
+    void drawKeyboard(Painter& p) const;
+    void drawAccount(Painter& p) const;
+    bool accountChoices() const;
+    void startAccount(uint32_t held);
+    void drawNameResult(Painter& p) const;
+    int planTop() const;
+    int activateIndex() const { return int(rowView().size()) + (m_usernames ? (AccountsBuilt ? 2 : 1) : 0); }
+    bool usernameRow(int index) const;
+    bool passphraseRow(int index) const;
+    bool signInRow(int index) const { return usernameRow(index) || passphraseRow(index); }
+    void drawPassphraseRow(Painter& p) const;
+    std::string passStateText() const;
+    bool nameAgain() const;
+    void keepApart(const char* key, const std::string& value);
+    void refreshName();
+    size_t keyboardMax() const;
+    void wipeKeys();
+    void openKeyboard(const std::string& text, uint32_t held, bool passphrase = false);
+    void keyboard(uint32_t held, uint32_t pressed, bool released);
+    void keyboardTyped(const std::string& text, int caret);
+    void keyboardDone(uint32_t held);
+    void closeKeyboard(Screen next, uint32_t held);
+    std::string nameStateText() const;
+    bool activateRow(int index) const;
+    void startActivation(uint32_t held);
+    Outcome activate(uint32_t held, uint32_t pressed);
+    void stopActivation(const std::string& error, const std::string& detail, uint32_t held);
+    void endActivation(uint32_t held);
+    int nextDownload() const;
+    bool switchTab(uint32_t pressed);
+    Outcome updateTab(const Input& input, uint32_t pressed, bool tapped, uint64_t nowUs);
+    void go(Screen screen, uint32_t held);
+    void startUpdate(uint32_t held);
+    void lockPower(bool lock);
     std::vector<PanelLine> panelLines(const Painter& p, const Mod* mod, bool buttons) const;
     void drawPopup(Painter& p, const char* text) const;
-    void drawPopupFrame(Painter& p, const std::vector<std::string>& lines, bool choices) const;
+    void drawPopupFrame(Painter& p, const std::vector<std::string>& lines, bool choices, const char* ok = "OK",
+                        const char* back = "Go Back") const;
     void drawProgress(Painter& p) const;
     void endDownload(bool installed);
     // After a feature switched on: its own download, if it needs one.
@@ -316,6 +582,7 @@ private:
     std::string m_version;
     std::vector<Row> m_rows;
     std::vector<int> m_configView;      // rows of m_rows the Config tab shows
+    std::vector<int> m_onlineView;      // and the Online tab
     std::vector<Mod> m_mods;
     struct ModRow
     {
@@ -323,11 +590,11 @@ private:
         std::string group;
     };
     std::vector<ModRow> m_modRows;
-    Screen m_screen = Screen::Splash;
+    Screen m_screen = Screen::Manager;
     Tab m_tab = Tab::Mods;
-    int m_selection[2] = { 0, 0 };
+    int m_selection[TabCount] = {};
     int m_buttonFocus = 0;
-    bool m_show[2] = { false, false };
+    bool m_show[TabCount] = {};
     uint64_t m_selectSince = 0;         // 0 while Select is up
     bool m_selectDone = false;          // fired or cancelled: nothing more until Select is released
     uint64_t m_flashUntil = 0;          // "Set to default" shows until then
@@ -358,7 +625,76 @@ private:
     int m_afterComponent = -1;          // then: the switched mod's index, or -2 for Save
     bool m_resume = false;              // the error pop-up's OK carries on with m_afterComponent
     std::string m_error;
+    Usernames* m_usernames = nullptr;
+    Usernames::View m_name;
+    unsigned m_nameAnswers = 0;         // answers before the name being checked
+    Keyboard* m_keyboard = nullptr;
+    std::string m_keys;                 // the keyboard's text, only what a username or passphrase may have
+    bool m_forPassphrase = false;       // the keyboard edits the passphrase
+    std::string m_savedName;            // revived_name as m_cfgText has it
+    std::string m_savedPhrase;          // revived_passphrase as m_cfgText has it
+    std::string m_accountName;          // the account offered, made or signed into
+    bool m_signIn = false;              // the passphrase keyboard signs in as m_accountName
+    bool m_nameAsked = false;           // without accounts: the username asked of nfsu2.xyz once
+    unsigned m_accountAnswers = 0;      // answers before the one awaited
+    int m_caret = 0;
+    bool m_dropped = false;             // the typed text had more
+    uint64_t m_quietUntil = 0;          // a keyboard closed: no buttons or touches until then
+    bool m_swallowTouch = false;        // ...nor the finger or the stick that was held
+    bool m_swallowStick = false;
+    bool m_keyTried = false;            // Done was refused: the reason shows
+    online::Published m_published;
+    OnlineNet* m_net = nullptr;
+    OnlineNet::Status m_netStatus;
+    bool m_pinged = false, m_checked = false;
+    uint64_t m_pingAt = 0, m_checkAt = 0;
+    bool m_tabOpened = false;           // the Online or Update tab came up: check for updates when due
+    std::string m_notice;
+    bool m_noticeGood = false;
+    Saver* m_saver = nullptr;
+    ActivationMarker* m_marker = nullptr;
+    bool m_continueActivation = false;
+    ActivateStep m_actStep = ActivateStep::Done;
+    bool m_actStarted = false;          // the step's download or install is running
+    bool m_actMarked = false;           // the marker is set
+    bool m_actFetching = false;         // the running step was last seen downloading
+    uint64_t m_actWaitUntil = 0;        // the update step waits for the check until then
+    std::string m_errorDetail;
+    int m_onlineScroll = 0;
+    uint64_t m_scrollAt = 0;            // the next right-stick scroll step
+    bool m_cancelUpdate = false;
+    bool m_locked = false;              // holds a power_lock
+    OnlineNet::Install m_install;
 };
+
+// The start-up screen when online mode is not available: Start opens the Online tab, Circle plays offline for good.
+enum class StartChoice { Waiting, Settings, Offline };
+Rect startButtonRect(int which);    // 0 Play offline, 1 Online settings
+
+class OnlineStartScreen
+{
+public:
+    explicit OnlineStartScreen(const std::vector<std::string>& unmet) : m_unmet(unmet) {}
+    void begin(uint64_t nowUs);
+    StartChoice update(const Input& input, uint64_t nowUs);
+    void draw(Canvas& canvas, const Font& font) const;
+    const std::vector<std::string>& unmet() const { return m_unmet; }
+
+private:
+    std::vector<std::string> m_unmet;
+    uint32_t m_previous = 0, m_ignored = ~0u;
+    bool m_touchDown = false;
+    int m_touchStartX = 0, m_touchStartY = 0, m_touchX = 0, m_touchY = 0;
+};
+const char* const CloudSavesHelp = "Off: your usual save. On: your online save, kept per username and synced with nfsu2.xyz "
+                                   "(needs your passphrase): fetched at start, sent after each save. Your offline save is "
+                                   "never overwritten.";
+const char* const StartOfflineLabel = "Play offline and don't show this message again";
+const char* const StartSettingsLabel = "Online settings";
+const char* const StartFootnote = "Online setup can be done any time from the Live Area -> Settings";
+
+// Whether the start-up screen shows: online features on, not answered before, something unmet.
+bool startScreenNeeded(bool dismissed, bool onlineFeatures, const std::vector<std::string>& unmet);
 
 // A few centred lines on an empty screen: the launcher's error message.
 void drawMessage(Canvas& canvas, const Font& font, const std::vector<std::string>& lines);

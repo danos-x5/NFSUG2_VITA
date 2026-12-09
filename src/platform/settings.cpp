@@ -4,6 +4,11 @@
 #include <cstring>
 #include <strings.h>
 
+#ifndef NFSU_ROAM_CORE
+#define NFSU_ROAM_CORE 1
+#endif
+#define ROAM_LINKS_DEFAULT 32   // free_roam_links
+
 namespace pf
 {
 
@@ -28,7 +33,6 @@ const unsigned DS = SettingNeedsDevSettings, DT = SettingNeedsDevTools, OFF = Se
 const Setting s_table[] =
 {
     // ---- General ----
-    BOOL("show_configurator_on_boot", General, 1, "Show the start-up screen (press START to configure) before the game boots.", 0),
     ENUM("language", General, 0, "default|french|german|italian|spanish|dutch|swedish|danish|korean|chinese|japanese", "The game's language, kept in registry.txt; default is the game's own. Missing files fall back to it.", SettingRegistry),
     BOOL("log_info", General, 0, "Write a detailed log to NeedForSpeedUnderground2.log. Errors are logged either way.", 0),
 
@@ -69,6 +73,14 @@ const Setting s_table[] =
     INT("texture_cache_mb", Performance, 12, 0, 64, 1, "Memory for kept texture levels in MB; more avoids reloading them.", 0),
     INT("texture_heap_mb", Performance, 0, 0, 1024, 16, "Largest size of the texture heap in MB; 0 is no cap.", 0),
 
+    // ---- Online: the configurator's Online tab ----
+    BOOL("startup_update_check", Online, 1, "At start the launcher checks for updates (a few seconds at most) and saves what online play needs.", 0),
+    BOOL("online_features", Online, 1, "Online features: off turns every online feature off, and the game plays offline.", 0),
+    BOOL("online_prompt_dismissed", Online, 0, "The start-up screen's Online mode not available was answered Play offline: it never shows again.", SettingCfgOnly),
+    STR("revived_name", Online, "", "Your name at nfsu2.xyz, set by the Online tab's Username; empty uses the Vita's user name.", SettingCfgOnly),
+    BOOL("cloud_saves", Online, 0, "Plays your online save, synced with nfsu2.xyz and kept per username. Your offline save stays as it is.", 0),
+    STR("revived_passphrase", Online, "", "Your nfsu2.xyz passphrase, in plain text: the account of your name. Shown in the Online tab, never logged.", SettingCfgOnly | SettingSecret),
+
     // ---- Developer: boot, front end ----
     BOOL("ui_log", Developer, 0, "Log the user interface positions the game sets.", 0),
     BOOL("ps2_prompts", Developer, 1, "PS2-style prompts: button icons in every menu text and Help on Triangle; off is the PC menus.", 0),
@@ -94,6 +106,7 @@ const Setting s_table[] =
     BOOL("boot_power_tick", Developer, 1, "Keep the system from idling during a benchmark.", DT),
     BOOL("virtual_clock", Developer, 0, "Run the game on a virtual clock for repeatable test runs.", 0),
     BOOL("boot_drive", Developer, 1, "Scripted blind driving in the free-roam boot.", DT),
+    INT("boot_freeroam_opponents", Developer, 0, 0, 5, 1, "Test: opponents parked in the free-roam boot; online free roam needs one to make cars.", DS),
     INT("boot_drive_seed", Developer, 1, 0, 9999, 1, "Seed of the scripted driving.", DT),
     BOOL("boot_manual", Developer, 1, "Manual gearbox in the free-roam and drag boot.", 0),
     INT("boot_upgrades", Developer, 0, 0, 3, 1, "Upgrade level of the car in the free-roam and drag boot; auto is 2 in free roam, 0 in drag.", AUTO),
@@ -124,8 +137,10 @@ const Setting s_table[] =
     STR("movies_redirect", Developer, "", "from:to, the game opens to.vp6 in place of from.vp6.", DS),
     STR("ime_test", Developer, "", "Text the keyboard test types.", 0),
     STR("ime_test_field", Developer, "", "Field the keyboard test fills.", 0),
+    BOOL("crowded_race_model_b", Developer, 1, "Races of 5 or more cars, URL aside: other cars never use their full model; off is the game's own choice.", DS),
     INT("gfx_level", Developer, 0, 0, 5, 1, "Measurement level of the vita graphics preset; 0 uses the preset itself.", 0),
     STR("gfx_set", Developer, "", "Graphics overrides on top of the preset: name:value,...", 0),
+    STR("update_url", Developer, "", "Manifest URL of the update check; empty is the latest GitHub release.", 0),
     INT("promote_lo", Developer, 0, 0, 0x7fffffff, 1, "First function whose slots stay in locals (bisecting a generator option).", 0),
     INT("promote_hi", Developer, -1, -1, 0x7fffffff, 1, "Last function whose slots stay in locals; -1 is no limit.", 0),
 
@@ -174,6 +189,8 @@ const Setting s_table[] =
     BOOL("texture_release_all", Developer, 1, "Empty the game's texture release queue every frame.", 0),
     BOOL("texture_load_drain", Developer, 1, "Finish texture work before a world load.", 0),
     BOOL("texture_heap_shrink", Developer, 1, "Give unused texture heap back.", 0),
+    INT("texture_main_mb", Developer, 24, 0, 256, 4, "Main memory in MB for textures when video memory is full; 0 is none.", 0),
+    INT("texture_cdram_reserve_mb", Developer, 8, 0, 64, 1, "Video memory in MB kept from free roam's cars, which then use main memory.", 0),
     BOOL("guest_memory_split", Developer, 1, "Split the game's memory into separate blocks.", 0),
     BOOL("gxm_precomputed", Developer, 0, "Precomputed GXM states and draws, built for each draw; off sets only what changed, which costs core 1 less.", DS),
     FAST("gxm_direct_uniforms", "copying shader constants straight into the uniform buffer"),
@@ -229,11 +246,111 @@ const Setting s_table[] =
     ENUM("offload_unload_mode", Developer, 0, "cancel|fence|off", "Unloads cancel the queued draws that use what they free, or wait for every flush.", DS),
     INT("offload_unload_poison", Developer, 0, 0, 15, 1, "Test: poison unloaded memory; 1 solids, 2 texture packs, 4 streamed textures, 8 chunks.", DT),
     INT("offload_worker_delay", Developer, 0, 0, 1000, 1, "Test: the flush worker waits this many ms before each flush.", DS),
+    INT("offload_worker_jitter_ms", Developer, 0, 0, 1000, 1, "Test: the flush worker sleeps up to this many ms before most flushes.", DS | DT),
     BOOL("offload_count", Developer, 0, "Count the flush's reads and writes of shared state.", DT),
     BOOL("offload_probe", Developer, 0, "Count the flush's reads of state and simulate a late join.", DT),
     BOOL("debug_constants_zero", Developer, 0, "Clear constants no program writes, so draw hashes compare.", DT),
     INT("debug_draw_hash_from", Developer, -1, -1, 1000000, 1, "First frame whose draws are hashed; -1 is all.", 0),
     BOOL("d3d_record_test", Developer, 0, "Run the Direct3D recorder self-test at start.", DT),
+    BOOL("winsock_test", Developer, 0, "Run the Winsock self-test at start, then exit.", DT),
+    INT("winsock_test_port", Developer, 3658, 1, 65535, 1, "UDP port of the Winsock self-test.", DT),
+    INT("winsock_test_seconds", Developer, 15, 1, 600, 1, "Seconds the Winsock self-test broadcasts and listens.", DT),
+    STR("winsock_test_peer", Developer, "", "Address the Winsock self-test also sends to and connects to over TCP.", DT),
+    BOOL("free_roam", Developer, 1, "Online free roam (experimental): other players' cars in career free roam, through nfsu2.xyz.", DS),
+    ENUM("network", Developer, 0, "revived|off", "Online free roam's network: revived is the nfsu2.xyz switch (revived_server); off stays offline.", DS),
+    STR("revived_server", Developer, "nfsu2.xyz", "Online free roam's server: host, host:port, or ws://host:port for a local test switch.", DS),
+    STR("cloud_saves_server", Developer, "nfsu2.xyz", "nfsu2.xyz's web server for accounts and cloud saves: host, host:port, or http://host:port for a local test.", DS),
+    STR("online_server_us", Developer, "", "Our own server (dormant) for the Online tab's ping, a.b.c.d:port; empty pings nfsu2.xyz instead.", DS),
+    STR("free_roam_room", Developer, "", "Free-roam world: empty is the main one, \"World 1\" to \"World 4\" or any name a world of its own.", DS),
+    INT("free_roam_max_players", Developer, 8, 2, 64, 1, "Online free roam: most players in a group where the server's hub does not decide.", DS),
+    ENUM("free_roam_cars", Developer, 0, "ghost|solid|ghost_all", "Other players' cars: ghosts, solid, or ghosts with traffic passing through yours too.", DS),
+    INT("free_roam_shown", Developer, 7, 1, 7, 1, "Other players' cars shown at once, the nearest first.", DS),
+    INT("free_roam_links", Developer, ROAM_LINKS_DEFAULT, 7, 64, 1, "Online free roam: nearest players the server links us with; we choose the cars shown among them.", DS),
+    INT("free_roam_ahead", Developer, 3, 0, 3, 1, "Online free roam: the next players' cars loaded ahead in spare time, not shown; 0 is off.", DS),
+    INT("free_roam_hold_m", Developer, 50, 0, 200, 5, "Online free roam, key choice: a car shown this near (m) is never swapped for a nearer one; 0 off.", DS),
+    ENUM("free_roam_choice", Developer, 0, "distance|key", "Online free roam: which players get cars; distance (5 Dec rules) or key (the 3 Dec choice).", DS),
+    INT("free_roam_z_cut_m", Developer, 15, 0, 100, 5, "Online free roam, distance choice: a player this far (m) above or below ours gets no car; 0 off.", DS),
+    INT("free_roam_z_keep_m", Developer, 20, 0, 100, 5, "Online free roam, distance choice: a car shown keeps its place until this far (m) above or below.", DS),
+    INT("free_roam_max_m", Developer, 200, 50, 300, 10, "Online free roam, distance choice: players this far (m) or more get no car.", DS),
+    BOOL("free_roam_discrepancy", Developer, 1, "Online free roam, distance choice: stationary players rank last while we drive.", DS),
+    BOOL("free_roam_discrepancy_still", Developer, 0, "Online free roam, distance choice: also moving players rank last while we stand (the first 5 Dec rule).", DS),
+    INT("free_roam_moving_mps", Developer, 5, 1, 30, 1, "Online free roam, distance choice: a player or we faster than this (m/s) are moving.", DS),
+    INT("free_roam_moving_off_mps", Developer, 4, 1, 30, 1, "Online free roam, distance choice: we stay moving until slower than this (m/s).", DS),
+    INT("free_roam_still_mps", Developer, 1, 0, 10, 1, "Online free roam, distance choice: a player or we slower than this (m/s) for free_roam_still_s stand.", DS),
+    INT("free_roam_still_s", Developer, 2, 0, 30, 1, "Online free roam, distance choice: seconds slow before a player or we count as stationary.", DS),
+    INT("free_roam_min_shown_s", Developer, 3, 0, 30, 1, "Online free roam, distance choice: a car keeps its place this long from when it is drawn; 0 off.", DS),
+    INT("free_roam_swap_m", Developer, 20, 0, 200, 5, "Online free roam, distance choice: a player takes the farthest car's place when this much (m) nearer.", DS),
+    INT("free_roam_dist_hold_m", Developer, 0, 0, 200, 5, "Online free roam, distance choice: a car drawn this near (m) is never swapped out; 0 off.", DS),
+    INT("free_roam_ahead_have_pct", Developer, 75, 50, 100, 5, "Online free roam, distance choice: for ahead, a car in memory counts this percent of its distance; 100 off.", DS),
+    BOOL("free_roam_fill_kept", Developer, 1, "Online free roam, distance choice: while chosen cars load, ready cars of the nearest others fill in.", DS),
+    INT("free_roam_load_hold_s", Developer, 10, 0, 60, 1, "Online free roam, distance choice: a car load whose player's link drops goes on this long (s); 0 off.", DS),
+    BOOL("free_roam_outrun_first", Developer, 1, "Online free roam, distance choice: our outrun's player always has a car shown.", DS),
+    INT("free_roam_level_k", Developer, 3, 0, 25, 1, "Online free roam: a height gap no road explains counts this many times in the choice of cars; 0 is off.", DS),
+    INT("free_roam_level_m", Developer, 15, 0, 100, 5, "Online free roam: a player this far (m) above or below our road ranks after every level one; 0 is off.", DS),
+    BOOL("free_roam_paused_last", Developer, 1, "Online free roam: paused players rank after every player driving, are never loaded ahead and give way at once.", DS),
+    INT("free_roam_lapse_s", Developer, 5, 0, 30, 1, "Online free roam: a parked car whose link lapses stays this long, then while the server's map has it; 0 off.", DS),
+    INT("free_roam_map_bg", Developer, 256, 0, 1024, 64, "Online free roam: the server's nearest players asked for every 2 s while the world map is shut; 0 is off.", DS),
+    BOOL("free_roam_bundles", Developer, 1, "Online free roam: frames to and from nfsu2.xyz go as the switch's bundles, many in one message.", DS),
+    INT("free_roam_keep_max", Developer, 3, 0, 3, 1, "Online free roam: cars kept loaded past those shown for players who come back; 0 as before.", DS),
+    INT("free_roam_keep_s", Developer, 90, 10, 600, 10, "Online free roam: a car kept for a player who went is let go after this many seconds.", DS),
+    INT("free_roam_keep_m", Developer, 600, 100, 2000, 50, "Online free roam: a kept car is let go once where its player was last seen is this far (m).", DS),
+    BOOL("free_roam_unpack_thread", Developer, 1, "Online free roam: other players' car files are unpacked (JDLZ) on core 2 first.", DS),
+    BOOL("free_roam_vinyl_thread", Developer, 1, "Online free roam: colours of other players' vinyl textures are made on core 2.", DS),
+    BOOL("free_roam_copy_thread", Developer, 1, "Online free roam: a merged car read's copies are made on core 2 before the game ends it.", DS),
+    BOOL("free_roam_copy_check", Developer, 0, "Online free roam, in the log (slow): copies made on core 2 checked against the game's.", DS),
+    INT("free_roam_slice_ms", Developer, 5, 1, 33, 1, "Online free roam: car loading work runs each frame until this many ms of it ran; the rest waits a frame.", DS),
+    BOOL("free_roam_read_split", Developer, 1, "Online free roam: a merged car read's reads end one by one in the slice before the game ends the rest.", DS),
+    BOOL("free_roam_skin_split", Developer, 1, "Online free roam: a paint slot's three textures are made one a frame.", DS),
+    BOOL("free_roam_precreate", Developer, 1, "Online free roam: the cars of our own (CreateCar) are made under the loading screen, not in play.", DS),
+    BOOL("free_roam_purge_split", Developer, 1, "Online free roam: an unused car's ride is freed in pieces within the slice, not in one frame.", DS),
+    BOOL("free_roam_texture_split", Developer, 1, "Online free roam: car read textures made in place, their levels written in the slice before use.", DS),
+    BOOL("free_roam_texture_check", Developer, 0, "Online free roam, in the log (slow): texture levels written later checked against their bytes when made.", DS),
+    INT("free_roam_unpack_wait_ms", Developer, 5000, 0, 60000, 100, "Online free roam: a car read waits this long for its unpacking on core 2, then the game unpacks it.", DS),
+    BOOL("free_roam_ride_holds_slot", Developer, 1, "Online free roam: a slot whose ride is being built on core 2 stays its player's until it is built.", DS),
+    BOOL("free_roam_unpack_check", Developer, 0, "Online free roam, in the log (slow): unpacked files and vinyls checked against the game's.", DS),
+    BOOL("free_roam_unpack_huff", Developer, 1, "Online free roam: other players' HUFF and COMP blocks are unpacked on core 2 first, as JDLZ.", DS),
+    BOOL("free_roam_fill_skip", Developer, 1, "Online free roam: memory for a block unpacked on core 2 is not filled with 0xAA where the block goes.", DS),
+    BOOL("free_roam_fill_check", Developer, 0, "Online free roam, in the log (slow): memory with that fill left out checked against the game's.", DS),
+    BOOL("free_roam_ride_thread", Developer, 1, "Online free roam: other players' rides' parts are found on core 2; off: in one step of the game, natively.", DS),
+    BOOL("free_roam_merge_ahead", Developer, 1, "Online free roam: a car's render info normal merges are done on the cars' thread before SetRideInfo.", DS),
+    INT("free_roam_merge_wait_ms", Developer, 500, 0, 5000, 50, "Online free roam: a car's SetRideInfo waits this long for its merges on the cars' thread, then merges itself.", DS),
+    BOOL("free_roam_physics_ahead", Developer, 1, "Online free roam: a car's SetRideInfo physics rebuilds run first on a ride copy on the cars' thread.", DS),
+    BOOL("free_roam_physics_check", Developer, 0, "Test, in the log: each physics rebuild taken from the cars' thread runs in place too and is compared.", DT),
+    BOOL("free_roam_merge_check", Developer, 0, "Test, in the log: each merge taken from the cars' thread is compared with the native merge of the live inputs.", DT),
+    BOOL("free_roam_paint_thread", Developer, 1, "Online free roam: other players' paint is made on core 2; off: in one step of the game.", DS),
+    INT("free_roam_paint_check", Developer, 0, 0, 2, 1, "Online free roam, in the log (slow): 1 checks each paint against the game's, 2 its textures.", DS),
+    BOOL("free_roam_car_timing", Developer, 0, "Online free roam, in the log: each car step's time per game function it calls.", DT),
+    BOOL("free_roam_car_timing_insns", Developer, 0, "Online free roam, in the log: car timing counts instructions instead of microseconds (Mac only).", DT),
+    INT("ai_probe", Developer, 0, 0, 600, 30, "In the log every N frames: each world car's driver, physics mode, place and speed; 0 is off.", DT),
+    BOOL("free_roam_car_timeline", Developer, 1, "Online free roam, in the log: each car load's steps, reads and why its idle frames waited.", DT),
+    BOOL("online_traffic", Developer, 0, "Online free roam has traffic cars; off makes none when the city loads.", DS),
+    BOOL("online_ai_racers", Developer, 1, "Online free roam has AI racers to outrun, as offline; off loads none and none come.", DS),
+    BOOL("online_cars_medium", Developer, 1, "Online free roam: other players' cars never use their full model; off is the game's own choice.", DS),
+    BOOL("free_roam_flags", Developer, 1, "Online free roam: a country's flag before each player's name; off shows none and sends none.", DS),
+    STR("free_roam_flag", Developer, "", "Online free roam: your flag, a country's two-letter code (de, gb, us...); empty for none.", DS),
+    STR("free_roam_blocked", Developer, "", "Online free roam: names (as over cars) joined by commas, up to 32, the server never links with you.", DS),
+    BOOL("free_roam_engine_sounds", Developer, 1, "Online free roam: other players' engines, nitrous and hydraulics heard.", DS),
+    BOOL("free_roam_outruns", Developer, 1, "Online free roam: outruns with other players (Engage near one); their car is solid in it if both games agree.", DS),
+    BOOL("free_roam_drift", Developer, 1, "Online free roam: Select + Right turns drift mode on or off, with the drift event's HUD.", DS),
+    BOOL("online_cars_no_smoke", Developer, 1, "Online free roam: no tyre smoke or dirt from other players' cars; off draws them.", DS),
+    STR("free_roam_name", Developer, "", "Name over your car in free roam; empty uses the profile name.", DS),
+    ENUM("online_menu", Developer, 1, "off|on|fake", "The touch menu in online free roam; fake: a scripted one in any career free roam.", DS),
+    BOOL("free_roam_hosting", Developer, 0, "Online free roam: this game may host race lobbies with server.dll; on sets 17.8 MB aside at free roam's start.", DS),
+    STR("free_roam_test", Developer, "", "Test commands at free-roam frames: \"frames:command;...\".", DS | DT),
+    BOOL("free_roam_test_crib", Developer, 0, "Test: answer the crib's Return to Explore Mode.", DS | DT),
+    STR("free_roam_test_net_stall", Developer, "", "Test: \"P,S\" stalls free roam's network thread S ms in every P ms.", DS | DT),
+    INT("free_roam_test_work_ms", Developer, 0, 0, 2000, 1, "Test: a starved core 2, the cars' threads sleep up to this many ms before and inside jobs.", DS | DT),
+    INT("free_roam_test_world_s", Developer, 0, 0, 3600, 1, "Test: free roam changes world (World 1, back to Main) every so many seconds.", DS | DT),
+    STR("free_roam_test_drive", Developer, "", "Test: \"R,V,P\": our place as free roam sees it drives an R m loop at V m/s, parked P s a lap.", DS | DT),
+    INT("free_roam_test_bad_call", Developer, 0, 0, 1000000, 1, "Test: a guest call to address 0 at this free-roam frame, for the crash note.", DS | DT),
+    STR("remote_console", Developer, "", "Remote test console (a development tool) on PORT or IP:PORT, local network only; empty is off.", DT),
+    STR("trip_cover_test", Developer, "", "Test: the race trip's cover with sample texts from front-end frame N for M frames: \"N,M\".", DT),
+    BOOL("trip_quiet", Developer, 1, "A race trip's loading is silent and without the EA Trax pop-up.", DS),
+    INT("trip_popup_test", Developer, 0, 0, 100000, 1, "Test: the EA Trax pop-up every so many frames of free roam and its trips.", DT),
+    STR("trip_race_test", Developer, "", "Test: in a trip's race an AI drives (ai), or the player quits after so many frames (a number).", DT),
+    INT("free_roam_test_laps", Developer, 0, 0, 10, 1, "Test: laps of a race this game hosts from free roam; 0 is the race's own.", DT),
+    STR("trip_grip_test", Developer, "", "Test: tyre grip in a trip's race, of this game's car or of a type: \"ours=0.9,MIATA=1.1\".", DT),
+    INT("winsock_test_tcp_port", Developer, 3659, 1, 65535, 1, "TCP port of the Winsock self-test peer.", DT),
 
     // ---- Developer: audio ----
     BOOL("audio_log", Developer, 0, "Log the audio output.", 0),
@@ -270,6 +387,7 @@ const Setting s_table[] =
     // ---- Developer: native code ----
     BOOL("native_shadow", Developer, 0, "Compare native functions against their translated originals.", SHADOWBUILD),
     INT("native_shadow_rate", Developer, 8, 1, 1000, 1, "Compare every Nth call.", SHADOWBUILD),
+    STR("native_shadow_only", Developer, "", "Compare only these native functions (sub_X, comma-separated); empty compares all.", SHADOWBUILD),
     BOOL("phys_native_check", Developer, 0, "Check the native physics against the translated code.", 0),
     BOOL("dev_cull_check", Developer, 0, "Check the scenery walk's own cull tests against the calls they replace.", DT),
     NATIVE("material_native", "material setup"),
@@ -295,6 +413,26 @@ const Setting s_table[] =
     NATIVE("point_in_quad_native", "the point in quad test"),
     NATIVE("vec_blend_native", "vector blending"),
     NATIVE("sub_61b670_native", "sub_61b670"),
+    NATIVE("sub_6101e0_native", "sub_6101e0"),
+    NATIVE("sub_61b980_native", "sub_61b980"),
+    NATIVE("sub_61bc80_native", "sub_61bc80"),
+    NATIVE("sub_637040_native", "sub_637040"),
+    NATIVE("sub_488ff0_native", "sub_488ff0"),
+    NATIVE("sub_488f10_native", "a car model's vertex normal merge (0x488F10, 0x489200)"),
+    NATIVE("sub_5b5ab0_native", "a car's torque curve in its physics info (0x5B5AB0)"),
+    BOOL("sub_488f10_check", Developer, 0, "Test, in the log: the translated vertex normal merge runs and is checked against the native one.", DT),
+    NATIVE("sub_61bcd0_native", "the game's own RideInfo::UpdatePartsEnabled"),
+    NATIVE("sub_57c3f0_native", "a merged read's end"),
+    NATIVE("sub_488bc0_native", "sub_488bc0"),
+    NATIVE("sub_48fe00_native", "sub_48fe00"),
+    NATIVE("physics_stats_native", "a car's 0-60, 0-100 and quarter-mile stats"),
+    BOOL("physics_stats_check", Developer, 0, "Test: a car's 0-60, 0-100 and quarter-mile stats run native and translated, mismatches in the log.", DS),
+    BOOL("stock_parts_update_once", Developer, 1, "RideInfo stock parts run RideInfo::UpdatePartsEnabled once at the end, not after each part.", DS),
+    BOOL("stock_parts_cache", Developer, 1, "RideInfo stock parts' results are kept (256 at most) and used again for the same car type and slots.", DS),
+    BOOL("carparts_fresh", Developer, 0, "Test: the part database's index and stock-part results are made again at every lookup.", DS),
+    BOOL("carparts_index_check", Developer, 0, "Test (slow): the part database's kept index is checked entry by entry at every lookup.", DS),
+    NATIVE("pack_index_native", "pack list lookups by name hash, through a kept index"),
+    BOOL("pack_index_check", Developer, 0, "Test (slow): each pack list lookup through the kept index is checked against the game's walk; logs mismatches.", DS),
     NATIVE("entry_pick_native", "entry picking"),
     NATIVE("mixer_accumulate_native", "mixer accumulation"),
     NATIVE("ground_query_native", "ground queries"),
@@ -338,6 +476,12 @@ const Setting s_table[] =
     BOOL("save_atomic", Developer, 1, "Write saves to a temporary file and rename.", 0),
     BOOL("file_lazy_seek", Developer, 1, "Seek files only when needed.", 0),
     BOOL("file_handle_cache", Developer, 1, "Keep file handles open.", 0),
+    BOOL("file_path_cache", Developer, 1, "Work out each file path once.", 0),
+    NATIVE("sub_75ded8_native", "the C runtime's tolower"),
+    NATIVE("sub_575330_native", "the file name hash"),
+    BOOL("file_probe_native_check", Developer, 0, "Test (slow), in the log: tolower and the file name hash run both ways, compared.", DT),
+    BOOL("exe_from_file", Developer, 0, "Map SPEED2.EXE from the game folder instead of the copy built into the game.", 0),
+    BOOL("text_guard", Developer, 0, "Host: .text pages with no built-in byte made inaccessible, so a read there crashes.", DT | HOST),
 
 };
 
@@ -351,9 +495,9 @@ const Setting s_table[] =
 
 // Keys that no longer exist: a cfg line for one is skipped without a message.
 const char* const s_retired[] = { "front_touch", "widescreen", "control_type", "custom_binds", "left_stick_mode", "right_stick_mode",
-                                  "dpad_mode", "free_look", "gfx_preset",
+                                  "dpad_mode", "free_look", "gfx_preset", "show_configurator_on_boot",
                                   "left_stick_deadzone", "left_stick_saturation", "left_stick_sensitivity", "right_stick_deadzone",
-                                  "right_stick_saturation", "right_stick_sensitivity" };
+                                  "right_stick_saturation", "right_stick_sensitivity", "free_roam_server" };
 
 const SettingAlias s_aliases[] =
 {
@@ -391,7 +535,7 @@ const Setting* findSetting(const char* key)
 
 const char* settingGroupName(SettingGroup group)
 {
-    static const char* const Names[] = { "General", "Display", "Controls", "Audio", "Performance", "Developer" };
+    static const char* const Names[] = { "General", "Display", "Controls", "Audio", "Performance", "Online", "Developer" };
     return group < SettingGroup::Count ? Names[int(group)] : "";
 }
 

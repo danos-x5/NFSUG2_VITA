@@ -288,25 +288,38 @@ uint8_t minAlpha(Format format, uint32_t width, uint32_t height, uint32_t level,
     if (!isBlock(format))
         return 0;
     const uint32_t bw = levelUnits(format, width, level), bh = levelUnits(format, height, level);
+    if (format == FormatBC1)
+    {
+        for (uint32_t by = 0; by < bh; ++by)
+        {
+            const uint32_t rows = h - by * 4 < 4 ? h - by * 4 : 4;
+            const uint8_t* block = in + size_t(by) * pitch;
+            for (uint32_t bx = 0; bx < bw; ++bx, block += 8)
+            {
+                const uint32_t c0 = uint32_t(block[0] | block[1] << 8), c1 = uint32_t(block[2] | block[3] << 8);
+                if (c0 > c1)
+                    continue;
+                const uint32_t bits = uint32_t(block[4]) | uint32_t(block[5]) << 8 | uint32_t(block[6]) << 16
+                                    | uint32_t(block[7]) << 24;
+                const uint32_t cols = w - bx * 4 < 4 ? w - bx * 4 : 4;
+                const uint32_t row = 0x55u >> (8 - 2 * cols);
+                const uint32_t inside = (row | row << 8 | row << 16 | row << 24) & (0xffffffffu >> (32 - 8 * rows));
+                if (bits & bits >> 1 & inside)
+                    return 0;
+            }
+        }
+        return 255;
+    }
     for (uint32_t by = 0; by < bh && lowest; ++by)
     {
         for (uint32_t bx = 0; bx < bw && lowest; ++bx)
         {
-            const uint8_t* block = in + size_t(by) * pitch + size_t(bx) * unitBytes(format);
-            const uint8_t* color = format == FormatBC2 ? block + 8 : block;
-            const uint16_t c0 = uint16_t(color[0] | color[1] << 8), c1 = uint16_t(color[2] | color[3] << 8);
-            const bool threeColor = format == FormatBC1 && c0 <= c1;
-            const uint32_t bits = uint32_t(color[4]) | uint32_t(color[5]) << 8 | uint32_t(color[6]) << 16
-                                | uint32_t(color[7]) << 24;
+            const uint8_t* block = in + size_t(by) * pitch + size_t(bx) * 16;
             for (uint32_t i = 0; i < 16; ++i)
             {
                 if (bx * 4 + (i & 3) >= w || by * 4 + (i >> 2) >= h)
                     continue;
-                uint32_t a = 255;
-                if (format == FormatBC2)
-                    a = ((block[i / 2] >> ((i & 1) * 4)) & 15) * 17;
-                else if (threeColor && ((bits >> (2 * i)) & 3) == 3)
-                    a = 0;
+                const uint32_t a = ((block[i / 2] >> ((i & 1) * 4)) & 15) * 17;
                 lowest = a < lowest ? a : lowest;
             }
         }

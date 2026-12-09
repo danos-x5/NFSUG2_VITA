@@ -19,6 +19,7 @@
 #include <mutex>
 #include <set>
 #include <strings.h>
+#include <unordered_map>
 #include <vector>
 
 // Host: with a separate CD folder (the read-only game folder), each drive layers the data folder over it; reads fall
@@ -33,6 +34,8 @@ static std::string s_cdDirectory = "ux0:data/NeedForSpeedUnderground2/";
 
 // A file the guest sees as existing and empty, with no host file.
 static const int EmptyFile = -2;
+// A car's file not opened yet (holdCars).
+static const int UnopenedFile = -3;
 
 // What an open does with its path in the host's layered folders.
 enum class Access
@@ -117,9 +120,13 @@ static std::string guestRelative(const std::string& path, char* drive)
     return isSaveRelative(lowered) ? normalizePath(rest, true) : lowered;
 }
 
-// Save folder override (save_dir); empty for the folder below the data folder.
+static std::string s_saveOverride;
+
+// setSaveDirectory, else save_dir; empty: the data folder's save/.
 static const std::string& saveDirectory()
 {
+    if (!s_saveOverride.empty())
+        return s_saveOverride;
     static const std::string s_directory = []
     {
         std::string directory = NFSU_DEV_STRING("save_dir", "");
@@ -130,7 +137,15 @@ static const std::string& saveDirectory()
     return s_directory;
 }
 
+void File::setSaveDirectory(const char* path)
+{
+    s_saveOverride = path ? path : "";
+    if (!s_saveOverride.empty() && s_saveOverride.back() != '/')
+        s_saveOverride += '/';
+}
+
 static std::atomic<unsigned> s_saveCommits{0};
+void (*File::s_saveCommitted)() = nullptr;
 
 unsigned File::saveCommits()
 {
@@ -265,14 +280,15 @@ static const std::string* overlayFile(const std::string& relative)
     return &found->second;
 }
 
-// Guest path to host path; reads may come from the overlay.
-static std::string moveToRoot(const std::string& path, Access access = Access::Read, bool overlay = false)
+// Host file for a guest device name; empty for others.
+static std::string deviceFile(const std::string& path)
 {
+    if (path.size() > 7)
+        return std::string();
     std::string device = path;
     for (size_t i = 0; i < device.size(); ++i)
         device[i] = char(tolower(device[i]));
 #ifdef __vita__
-    (void)access;
     // No null device on the Vita: use a scratch file. Console output goes to the debug tty.
     if (device == "nul" || device == "conin$")
         return s_dataDirectory + "nul.tmp";
@@ -284,8 +300,15 @@ static std::string moveToRoot(const std::string& path, Access access = Access::R
     if (device == "conout$")
         return "/dev/stderr";
 #endif
-    char drive = 0;
-    const std::string relative = guestRelative(path, &drive);
+    return std::string();
+}
+
+// Host path of a normalised guest path, maybe the overlay's.
+static std::string hostFile(const std::string& relative, char drive, Access access, bool overlay)
+{
+#ifdef __vita__
+    (void)access;
+#endif
     if (!saveDirectory().empty() && isSaveRelative(relative))
     {
         const std::string below = relative.size() > 5 ? relative.substr(5) : std::string();
@@ -302,6 +325,51 @@ static std::string moveToRoot(const std::string& path, Access access = Access::R
 #endif
     const std::string& root = drive == 'D' ? s_cdDirectory : s_dataDirectory;
     return root + pf::resolveCase(root, relative);
+}
+
+// Guest path to host path; reads may come from the overlay.
+static std::string moveToRoot(const std::string& path, Access access = Access::Read, bool overlay = false)
+{
+    std::string device = deviceFile(path);
+    if (!device.empty())
+        return device;
+    char drive = 0;
+    return hostFile(guestRelative(path, &drive), drive, access, overlay);
+}
+
+struct KnownPath
+{
+    std::string relative;
+    char        drive;
+};
+static std::unordered_map<std::string, KnownPath> s_paths;    // absolute guest paths ("X:..."): pathLock()
+static const size_t PathsMax = 512;
+
+static pf::LwMutex& pathLock()
+{
+    static pf::LwMutex s_lock{"file_paths"};
+    return s_lock;
+}
+
+// guestRelative, worked out once for an absolute path.
+static std::string knownRelative(const char* path, char* drive)
+{
+    static const bool s_on = NFSU_DEV_BOOL("file_path_cache", true);
+    if (!s_on || !path[0] || path[1] != ':')
+        return guestRelative(path, drive);
+    pf::LwLockGuard guard(pathLock());
+    std::string key(path);
+    auto found = s_paths.find(key);
+    if (found == s_paths.end())
+    {
+        if (s_paths.size() >= PathsMax)
+            s_paths.clear();
+        KnownPath known;
+        known.relative = guestRelative(key, &known.drive);
+        found = s_paths.emplace(std::move(key), std::move(known)).first;
+    }
+    *drive = found->second.drive;
+    return found->second.relative;
 }
 
 // Lower-cases, converts separators and collapses repeats; the Vita filesystem is case-insensitive.
@@ -488,6 +556,12 @@ struct ParkedFile
 };
 static const size_t ParkedMax = 4;
 static std::vector<ParkedFile> s_parked;    // oldest first; parkedLock()
+// The cars' files in online free roam: one load at a time reads three or four, opened twice for each read.
+static const size_t HeldMax = 8, KnownMax = 64;
+static std::vector<ParkedFile> s_held;      // as s_parked
+static std::vector<ParkedFile> s_known;     // sizes only, file -1
+static std::atomic<bool> s_holdCars{false};
+static std::atomic<unsigned> s_carOpened{0}, s_carReused{0};
 
 static pf::LwMutex& parkedLock()
 {
@@ -507,6 +581,73 @@ void File::dropParked()
     for (const ParkedFile& parked : s_parked)
         close(parked.file);
     s_parked.clear();
+    for (const ParkedFile& held : s_held)
+        close(held.file);
+    s_held.clear();
+    s_known.clear();
+}
+
+void File::holdCars(bool on)
+{
+    if (s_holdCars.exchange(on) == on || on)
+        return;
+    pf::LwLockGuard guard(parkedLock());
+    for (const ParkedFile& held : s_held)
+        close(held.file);
+    s_held.clear();
+    s_known.clear();
+}
+
+void (*File::s_carRead)(const std::string&, uint32_t, uint64_t, uint64_t);
+uint64_t (*File::s_carClock)();
+
+void File::carOpens(unsigned* opened, unsigned* reused)
+{
+    *opened = s_carOpened.load();
+    *reused = s_carReused.load();
+}
+
+// Takes a handle kept open for m_filename.
+bool File::takeParked()
+{
+    std::vector<ParkedFile>& files = m_held ? s_held : s_parked;
+    pf::LwLockGuard guard(parkedLock());
+    for (size_t i = files.size(); i-- > 0; )
+    {
+        if (files[i].name != m_filename)
+            continue;
+        m_file = files[i].file;
+        m_sizeKnown = files[i].sizeKnown;
+        m_size = files[i].size;
+        files.erase(files.begin() + ptrdiff_t(i));
+        m_existed = true;
+        m_readOnly = true;
+        m_seekPending = true;
+        return true;
+    }
+    return false;
+}
+
+// The host's open of an unopened file.
+void File::openHeld()
+{
+    const bool known = m_sizeKnown;
+    const x86::reg32 size = m_size;
+    if (!takeParked())
+    {
+        m_file = open(m_filename.c_str(), O_RDONLY, 0664);
+        m_error = m_file < 0 ? errno : 0;
+        ++s_carOpened;
+        if (m_file < 0)
+            pf::logError("file %s not opened again (errno %d)", m_filename.c_str(), m_error);
+    }
+    else
+    {
+        ++s_carReused;
+    }
+    m_sizeKnown = known;
+    m_size = size;
+    m_seekPending = true;
 }
 
 File::File(int file, const char* name)
@@ -539,14 +680,15 @@ static Access accessOf(x86::reg32 mode, x86::reg32 creationFlags)
 
 File::File(const char* path, x86::reg32 mode, x86::reg32 flags, x86::reg32 creationFlags)
     :   m_file(-1)
-    ,   m_filename(moveToRoot(path, accessOf(mode, creationFlags), true))
+    ,   m_filename(deviceFile(path))
 {
     RC_USE(flags);
+    char drive = 0;
+    const std::string relative = m_filename.empty() ? knownRelative(path, &drive) : guestRelative(path, &drive);
+    if (m_filename.empty())
+        m_filename = hostFile(relative, drive, accessOf(mode, creationFlags), true);
     initReadFilter();
-    {
-        char drive = 0;
-        m_save = isSaveRelative(guestRelative(path, &drive));
-    }
+    m_save = isSaveRelative(relative);
     // Access 0 only queries the file: opened for reading.
     const bool reads = (mode & (GENERIC_READ | GENERIC_ALL | FILE_READ_DATA)) != 0;
     const bool writes = writesData(mode);
@@ -555,20 +697,29 @@ File::File(const char* path, x86::reg32 mode, x86::reg32 flags, x86::reg32 creat
         dropParked();
     if (m_parkable)
     {
-        pf::LwLockGuard guard(parkedLock());
-        for (size_t i = s_parked.size(); i-- > 0; )
+        m_held = s_holdCars.load(std::memory_order_relaxed) && relative.size() > 9
+            && relative.compare(0, 5, "cars/") == 0 && relative.compare(relative.size() - 4, 4, ".bin") == 0;
+        if (m_held)
         {
-            if (s_parked[i].name != m_filename)
-                continue;
-            m_file = s_parked[i].file;
-            m_sizeKnown = s_parked[i].sizeKnown;
-            m_size = s_parked[i].size;
-            s_parked.erase(s_parked.begin() + ptrdiff_t(i));
-            m_existed = true;
-            m_readOnly = true;
-            m_seekPending = true;
+            pf::LwLockGuard guard(parkedLock());
+            for (const ParkedFile& known : s_known)
+            {
+                if (known.name != m_filename)
+                    continue;
+                m_file = UnopenedFile;
+                m_sizeKnown = true;
+                m_size = known.size;
+                m_existed = true;
+                m_readOnly = true;
+                return;
+            }
+        }
+        if (takeParked())
+        {
+            s_carReused += m_held;
             return;
         }
+        s_carOpened += m_held;
     }
     else
     {
@@ -651,12 +802,14 @@ File::~File()
         int oldest = -1;
         {
             pf::LwLockGuard guard(parkedLock());
-            if (s_parked.size() >= ParkedMax)
+            const bool held = m_held && s_holdCars.load(std::memory_order_relaxed);
+            std::vector<ParkedFile>& files = held ? s_held : s_parked;
+            if (files.size() >= (held ? HeldMax : ParkedMax))
             {
-                oldest = s_parked.front().file;
-                s_parked.erase(s_parked.begin());
+                oldest = files.front().file;
+                files.erase(files.begin());
             }
-            s_parked.push_back(ParkedFile{ m_filename, m_file, m_sizeKnown, m_size });
+            files.push_back(ParkedFile{ m_filename, m_file, m_sizeKnown, m_size });
         }
         if (oldest >= 0)
             close(oldest);
@@ -674,7 +827,11 @@ File::~File()
         else if (m_save)
         {
             if (!m_target.empty())
+            {
                 ++s_saveCommits;
+                if (s_saveCommitted)
+                    s_saveCommitted();
+            }
             logSave(nullptr, "close %s", (m_target.empty() ? m_filename : m_target).c_str());
         }
         pf::logDebug("closing file %s", m_filename.c_str());
@@ -705,12 +862,14 @@ x86::reg32 File::seek(x86::reg32 mode, x86::sreg32 offset)
         m_position = (mode == 1 ? m_position : 0) + offset;
         return x86::reg32(m_position);
     }
+    if (m_file == UnopenedFile && mode > 1)
+        openHeld();
     // Vita newlib's lseek dereferences a null descriptor for an invalid fd (unlike read/write/fstat),
     // e.g. the stdin handle: fd 0 cannot be dup'ed. Fail like Windows does for a console handle.
-    if (m_file < 0)
+    if (m_file < 0 && m_file != UnopenedFile)
         return x86::reg32(-1);
     static const bool s_lazy = NFSU_DEV_BOOL("file_lazy_seek", true);
-    if (s_lazy && m_readOnly && mode < 2)
+    if ((s_lazy || m_file == UnopenedFile) && m_readOnly && mode < 2)
     {
         const off_t target = (mode == 1 ? m_position : 0) + offset;
         if (target < 0)
@@ -748,6 +907,8 @@ x86::reg32 File::seek(x86::reg32 mode, x86::sreg32 offset)
 
 x86::reg32 File::read(void* buffer, x86::reg32 max, x86::reg32* totalRead)
 {
+    if (m_file == UnopenedFile)
+        openHeld();
     if (m_file < 0)
     {
         *totalRead = 0;
@@ -758,9 +919,14 @@ x86::reg32 File::read(void* buffer, x86::reg32 max, x86::reg32* totalRead)
         if (lseek(m_file, m_position, SEEK_SET) != m_position)
         {
             m_error = errno;
-            pf::logError("file %s: seek to %ld failed (errno %d)", m_filename.c_str(), long(m_position), m_error);
-            *totalRead = 0;
-            return 0;
+            const bool reopened = m_readOnly && reopenAt(m_position);
+            pf::logError("file %s: seek to %ld failed (errno %d)%s", m_filename.c_str(), long(m_position), m_error,
+                         reopened ? ", opened again" : "");
+            if (!reopened)
+            {
+                *totalRead = 0;
+                return 0;
+            }
         }
         m_seekPending = false;
     }
@@ -771,6 +937,7 @@ x86::reg32 File::read(void* buffer, x86::reg32 max, x86::reg32* totalRead)
     char* bytes = static_cast<char*>(buffer);
     x86::reg32 got = 0;
     int retries = 2;
+    const uint64_t began = m_held && s_carRead ? s_carClock() : 0;
     bool failed = false;
     while (got < max)
     {
@@ -796,7 +963,14 @@ x86::reg32 File::read(void* buffer, x86::reg32 max, x86::reg32* totalRead)
         }
         --retries;
     }
+#ifdef DEV_TOOLS
+    if (!failed && got < max && m_readOnly && x86::reg64(m_position) + got < size())
+        pf::logError("file %s: read of %u bytes at %ld ended after %u, before the file's end (%u)", m_filename.c_str(),
+                     unsigned(max), long(m_position), unsigned(got), unsigned(size()));
+#endif
     *totalRead = got;
+    if (began)
+        s_carRead(m_filename, got, began, s_carClock());
     m_position += off_t(got);
     if (m_readFilter && offset >= 0 && got)
         m_readFilter(x86::reg32(offset), static_cast<x86::reg8*>(buffer), got);
@@ -865,6 +1039,19 @@ x86::reg32 File::size() const
     {
         m_sizeKnown = true;
         m_size = x86::reg32(buffer.st_size);
+        if (m_held && s_holdCars.load(std::memory_order_relaxed))
+        {
+            pf::LwLockGuard guard(parkedLock());
+            bool known = false;
+            for (const ParkedFile& k : s_known)
+                known = known || k.name == m_filename;
+            if (!known)
+            {
+                if (s_known.size() >= KnownMax)
+                    s_known.erase(s_known.begin());
+                s_known.push_back(ParkedFile{ m_filename, -1, true, m_size });
+            }
+        }
     }
     return x86::reg32(buffer.st_size);
 }

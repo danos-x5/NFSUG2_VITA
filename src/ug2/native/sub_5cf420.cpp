@@ -2,6 +2,7 @@
 
 #include <native/common.h>
 #include <native/flush_context.h>
+#include <native/shadow.h>
 #include <native/unload_cancel.h>
 #include <platform/switches.h>
 #include <platform/cached.h>

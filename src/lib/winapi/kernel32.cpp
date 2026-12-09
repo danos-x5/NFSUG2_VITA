@@ -478,10 +478,19 @@ BOOL FreeEnvironmentStringsA(WinApplication* app, x86::CPU& cpu,
     return 1;
 }
 
+static const GuestModules* s_guestModules = nullptr;
+
+void setGuestModules(const GuestModules* modules)
+{
+    s_guestModules = modules;
+}
+
 // The port's libraries stay loaded (they are imports of the executable): a valid handle is released at once.
 BOOL FreeLibrary(WinApplication* app, x86::CPU& cpu,
                  HMODULE hLibModule)
 {
+    if (s_guestModules && s_guestModules->free(app, cpu, hLibModule))
+        return 1;
     if (hLibModule == ExecutableHandle || dynamic_cast<win32::LibraryHandle*>(app->getResource(hLibModule)))
         return 1;
     setLastError(app, cpu, error::InvalidHandle);
@@ -753,7 +762,16 @@ DWORD GetLogicalDrives(WinApplication* app, x86::CPU& cpu)
 DWORD GetModuleFileNameA(WinApplication* app, x86::CPU& cpu,
                          HMODULE hModule, LPSTR lpFilename, DWORD nSize)
 {
-    // Only the executable (handle 0 or its image base) has a file name.
+    // The executable (handle 0 or its image base) and the guest libraries have a file name.
+    const char* library = s_guestModules && hModule ? s_guestModules->path(hModule) : nullptr;
+    if (library && lpFilename && nSize)
+    {
+        const size_t size = strlen(library);
+        const DWORD length = DWORD(std::min<size_t>(size, nSize - 1));
+        memcpy(lpFilename, library, length);
+        lpFilename[length] = 0;
+        return length < size ? nSize : length;
+    }
     if ((hModule != 0 && hModule != ExecutableHandle) || !lpFilename || nSize == 0)
     {
         setLastError(app, cpu, hModule != 0 && hModule != ExecutableHandle ? error::InvalidHandle
@@ -835,6 +853,13 @@ HMODULE GetModuleHandleA(WinApplication* app, x86::CPU& cpu,
 {
     if (!lpModuleName || isExecutableName(lpModuleName))
         return ExecutableHandle;
+    if (s_guestModules && s_guestModules->known(lpModuleName))
+    {
+        const HMODULE base = s_guestModules->handle(lpModuleName);
+        if (!base)
+            setLastError(app, cpu, 126);    // ERROR_MOD_NOT_FOUND
+        return base;
+    }
     const HMODULE handle = moduleHandle(app, lpModuleName);
     if (!handle)
         setLastError(app, cpu, 126);    // ERROR_MOD_NOT_FOUND
@@ -866,6 +891,15 @@ FARPROC GetProcAddress(WinApplication* app, x86::CPU& cpu,
 {
     static const DWORD ERROR_PROC_NOT_FOUND = 127;
     const x86::reg32 nameAddress = app->getMemory<x86::reg32>(cpu.esp + 8);
+    if (s_guestModules && s_guestModules->path(hModule))
+    {
+        DWORD error = 0;
+        const x86::reg32 address = nameAddress < 0x10000 ? s_guestModules->proc(hModule, nullptr, nameAddress, &error)
+                                                         : s_guestModules->proc(hModule, lpProcName, 0, &error);
+        if (!address)
+            setLastError(app, cpu, error);
+        return address;
+    }
     win32::LibraryHandle* libraryHandle = dynamic_cast<win32::LibraryHandle*>(app->getResource(hModule));
     if (!libraryHandle && hModule != ExecutableHandle)
     {
@@ -1058,6 +1092,14 @@ HMODULE LoadLibraryA(WinApplication* app, x86::CPU& cpu,
     {
         setLastError(app, cpu, error::InvalidParameter);
         return 0;
+    }
+    if (s_guestModules && s_guestModules->known(lpLibFileName))
+    {
+        DWORD error = 0;
+        const HMODULE base = s_guestModules->load(app, cpu, lpLibFileName, &error);
+        if (!base)
+            setLastError(app, cpu, error);
+        return base;
     }
     const HMODULE handle = moduleHandle(app, lpLibFileName);
     if (!handle)

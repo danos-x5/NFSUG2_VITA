@@ -18,6 +18,16 @@ namespace win32
 
 namespace
 {
+std::atomic<AudioExtraMix> s_extraMix{nullptr};
+}
+
+void setAudioExtraMix(AudioExtraMix mix)
+{
+    s_extraMix.store(mix, std::memory_order_release);
+}
+
+namespace
+{
 
 // Hundredths of a decibel to a Q15 gain; -10000 and below is silence.
 x86::sreg32 attenuationToGain(x86::sreg32 hundredthsDb)
@@ -90,6 +100,23 @@ x86::reg32 skipFrames(x86::reg32 ringFrames, x86::reg32& index, x86::reg32 avail
     index = (index + consumed) % ringFrames;
     return consumed;
 }
+
+#ifdef DEV_TOOLS
+// The output's peak every second.
+void logOutput(const x86::sreg16* output, x86::reg32 samples, x86::reg32 rate)
+{
+    static x86::reg32 s_count = 0;
+    static int s_peak = 0;
+    for (x86::reg32 i = 0; i < samples; ++i)
+        s_peak = std::max(s_peak, std::abs(int(output[i])));
+    s_count += samples;
+    if (s_count < rate * AudioDevice::s_channelCount)
+        return;
+    pf::logInfo("audio: t=%u ms output peak %d", unsigned(pf::ticksMs()), s_peak);
+    s_count = 0;
+    s_peak = 0;
+}
+#endif
 
 // Rates SceAudioOut accepts on a BGM port.
 const x86::reg32 s_portRates[] = { 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000 };
@@ -248,6 +275,18 @@ bool AudioDevice::configurePort(x86::reg32 rate)
     return true;
 }
 
+#ifdef DEV_SETTINGS
+std::atomic<uint32_t> AudioDevice::s_silent(0);
+
+void AudioDevice::setSilent(bool silent)
+{
+    static uint32_t s_renewal = 0;      // the game thread's
+    if (silent && ++s_renewal == 0)
+        s_renewal = 1;
+    s_silent.store(silent ? s_renewal : 0, std::memory_order_relaxed);
+}
+#endif
+
 void AudioDevice::setOutputRate(x86::reg32 sampleRate)
 {
     m_requestedRate.store(sampleRate);
@@ -316,11 +355,20 @@ void AudioDevice::run()
                     it = m_playingBuffers.erase(it);
             }
         }
+        if (const AudioExtraMix mix = s_extraMix.load(std::memory_order_acquire))
+            mix(reinterpret_cast<int32_t*>(m_accumulator), m_grain, m_rate);
         for (x86::reg32 i = 0; i < samples; ++i)
         {
             x86::sreg32 v = m_accumulator[i];
             m_output[i] = x86::sreg16(v > 32767 ? 32767 : (v < -32768 ? -32768 : v));
         }
+#ifdef DEV_SETTINGS
+        m_gate.process(m_output, m_grain, m_rate, s_silent.load(std::memory_order_relaxed));
+#endif
+#ifdef DEV_TOOLS
+        if (s_audioLog)
+            logOutput(m_output, samples, m_rate);
+#endif
         if (levels)
         {
             size_t playing;

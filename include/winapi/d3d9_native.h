@@ -36,6 +36,40 @@ using x86::reg32;
 
 // debug_frame_dump=on (development): true while the frame being recorded is written to the log draw by draw.
 bool dumpingFrame();
+// Game thread: while on, its waits for a frame add up.
+extern bool g_frameWaitOn;
+extern uint32_t g_frameWaitUs;
+// ...and the last wait's end (pf::ticksUs).
+extern uint64_t g_frameStartUs;
+#ifdef DEV_SETTINGS
+// Developer: a buffer's unlock timed; null not timed.
+extern uint64_t (*g_bufferBegin)();
+extern void (*g_bufferEnd)(uint64_t token, uint32_t bytes);
+#endif
+// Game thread: locks of this texture read nothing back; 0 none.
+void setRewritten(reg32 texture);
+// A level of a texture outside its lock, for another thread: the pixels and a reference. Game thread but for
+// heldPixels and readHeld; released with the pixels written, or unchanged (nothing is uploaded).
+struct Held;
+// Game thread: locks of level 0 read nothing back yet. Off: the locks under way are read back now.
+void setLazyReads(bool on);
+// What a held lazy lock did not read back, on the thread it is for; first, on the game thread, beginHeldRead (a write
+// of the texture waits from then on).
+void beginHeldRead(Held* held);
+void readHeld(Held* held);
+bool heldUnread(const Held* held);
+// Locked by the game at these guest bits, with so many bytes.
+bool heldLocked(reg32 texture, reg32 bits, uint32_t bytes);
+// Takes over such a lock: the game's unlock does nothing.
+Held* holdLocked(reg32 texture);
+// As a lock; rewrite: its contents are not needed. Null when it cannot be locked or is smaller.
+Held* holdPixels(reg32 texture, bool rewrite, uint32_t bytes, uint32_t level = 0);
+void* heldPixels(const Held* held);
+uint32_t heldBytes(const Held* held);
+reg32 heldTexture(const Held* held);
+void releaseHeld(Held* held, bool written);
+// Drops kept texture levels for a runtime block; KB freed.
+uint32_t freeRuntimeRoom(uint32_t largestKB);
 extern bool g_shrinkCopies;     // game thread: StretchRect to a smaller target is bilinear, one source pixel off
 // Game thread: frames opened from now on multisample with 1 (off), 2 or 4 samples.
 void setMsaaSamples(uint32_t samples);

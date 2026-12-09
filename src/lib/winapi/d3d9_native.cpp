@@ -13,6 +13,7 @@
 #include <platform/time.h>
 #endif
 
+#include <algorithm>
 #include <atomic>
 #include <cstdio>
 #include <cstring>
@@ -2585,6 +2586,143 @@ uint32_t openFrameIndex()
 }
 
 void (*g_frameHook)(uint32_t frame) = nullptr;
+const Object* g_rewritten = nullptr;
+
+void setRewritten(reg32 texture)
+{
+    g_rewritten = texture ? lookup(texture) : nullptr;
+}
+
+struct Held
+{
+    Texture*    texture;
+    MemMap*     memory;
+    uint32_t    ticket;
+    bool        unread;
+    uint32_t    level;
+};
+
+bool g_lazyReads = false;
+
+namespace
+{
+
+Texture* plainTexture(reg32 guest)
+{
+    Object* o = guest ? lookup(guest) : nullptr;
+    return o && o->kind() == KindTexture ? static_cast<Texture*>(o) : nullptr;
+}
+
+std::vector<Texture*> s_lazy;
+
+}
+
+void lazyLocked(Texture* texture, bool locked)
+{
+    if (locked)
+        s_lazy.push_back(texture);
+    else
+        s_lazy.erase(std::find(s_lazy.begin(), s_lazy.end(), texture));
+}
+
+void setLazyReads(bool on)
+{
+    g_lazyReads = on;
+    for (Texture* t : s_lazy)
+        if (!on)
+            t->readLazy();
+    if (!on)
+        s_lazy.clear();
+}
+
+void beginHeldRead(Held* held)
+{
+    if (held->unread)
+        held->texture->beginRead();
+}
+
+void readHeld(Held* held)
+{
+    if (held->unread)
+        held->texture->readDetached(held->memory);
+    held->unread = false;
+}
+
+bool heldLocked(reg32 texture, reg32 bits, uint32_t bytes)
+{
+    const Texture* t = plainTexture(texture);
+    const MemMap* memory = t ? t->locked() : nullptr;
+    return memory && memory->getBlockStart() == bits && memory->getBlockSize() >= bytes;
+}
+
+Held* holdLocked(reg32 texture)
+{
+    Texture* t = plainTexture(texture);
+    uint32_t ticket = 0;
+    bool unread = false;
+    MemMap* memory = t->detach(&ticket, &unread);
+    t->addRef();
+    return new Held{ t, memory, ticket, unread, 0 };
+}
+
+Held* holdPixels(reg32 texture, bool rewrite, uint32_t bytes, uint32_t level)
+{
+    Texture* t = plainTexture(texture);
+    if (!t)
+        return nullptr;
+    drain();
+    uint32_t ticket = 0;
+    bool unread = false;
+    MemMap* memory = t->lockDetached(rewrite, &ticket, &unread, level);
+    afterDirect();
+    if (!memory)
+        return nullptr;
+    t->addRef();
+    Held* h = new Held{ t, memory, ticket, unread, level };
+    if (memory->getBlockSize() >= bytes)
+        return h;
+    releaseHeld(h, false);
+    return nullptr;
+}
+
+bool heldUnread(const Held* held)
+{
+    return held->unread;
+}
+
+void* heldPixels(const Held* held)
+{
+    return g_guestBase + held->memory->getBlockStart();
+}
+
+uint32_t heldBytes(const Held* held)
+{
+    return held->memory->getBlockSize();
+}
+
+reg32 heldTexture(const Held* held)
+{
+    return held->texture->guest();
+}
+
+void releaseHeld(Held* held, bool written)
+{
+    beginHeldRead(held);
+    readHeld(held);
+    drain();
+    held->texture->attach(held->memory, held->ticket, written, held->level);
+    held->texture->release();
+    afterDirect();
+    delete held;
+}
+
+bool g_frameWaitOn = false;
+uint32_t g_frameWaitUs = 0;
+uint64_t g_frameStartUs = 0;
+#ifdef DEV_SETTINGS
+uint64_t (*g_bufferBegin)() = nullptr;
+void (*g_bufferEnd)(uint64_t, uint32_t) = nullptr;
+#endif
 
 void setFrameHook(void (*hook)(uint32_t frame))
 {

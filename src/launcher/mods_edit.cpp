@@ -2,6 +2,7 @@
 
 #include "mods_edit.h"
 #include "mods_hook.h"
+#include "online_set.h"
 #include <overlay.h>
 #define MINI_CASE_SENSITIVE
 #include "mini/ini.h"
@@ -150,7 +151,9 @@ bool writeFresh(const Mod& src, const std::string& file, const char* section, co
         if (!v.empty())
             lines.push_back(ini::Line{ k.section, k.key, v, mod ? mod->comment : nullptr });
     }
-    mkdir(file.substr(0, file.rfind('/')).c_str(), 0777);
+    const size_t end = file.rfind('/');
+    for (size_t at = file.find('/', 1); at != std::string::npos && at <= end; at = file.find('/', at + 1))
+        mkdir(file.substr(0, at).c_str(), 0777);
     return ini::set(file, lines);
 }
 
@@ -227,6 +230,8 @@ std::vector<cfgui::ModView> views(const std::string& gameFolder)
                 view.downloadFrom = d.from;
                 view.downloadSpace = d.spaceNeeded();
             }
+            view.onlineRule = online::find(online::compiled(), src.mod, setting.section, setting.key);
+            view.onlineAbsent = atof(*setting.vanilla ? setting.vanilla : setting.codeDefault);
             const std::string notice = src.notice(mod, gameFolder);
             if (!notice.empty())
                 view.details.push_back(notice);

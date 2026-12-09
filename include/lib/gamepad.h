@@ -3,6 +3,7 @@
 
 #include <lib/controls.h>
 #include <lib/winapp.h>
+#include <platform/imetext.h>
 
 namespace win32
 {
@@ -84,6 +85,34 @@ public:
     // Synthetic pad merged into every reading: inputs ORed, nonzero sticks and a touch replace. Any thread.
     static void setInjectedPad(const controls::PadSample& pad);
 
+    // Keys the runtime holds down (controls::Key bits): in the keyboard state and its window messages. Any thread.
+    static void setRuntimeKeys(uint32_t keys);
+    // Pad inputs the runtime holds down (controls::Input bits), through a mute. Any thread.
+    static void setRuntimePad(uint32_t inputs);
+    // While set, the player's pad and touch reach nothing (injected input and runtime keys still do). Any thread.
+    static void setPlayerMuted(bool muted);
+    // Run on each raw pad reading before it is mapped; may change its inputs. Set once before the game starts.
+    typedef uint32_t (*PadFilter)(uint32_t inputs, uint64_t nowUs);
+    static void setPadFilter(PadFilter filter);
+#ifdef DEV_TOOLS
+    // Remote console: pad before mapping, raw buttons after. Set before start.
+    typedef void (*ConsolePad)(controls::PadSample& pad, uint64_t nowUs);
+    typedef uint32_t (*ConsoleRaw)(uint64_t nowUs);
+    static void setConsole(ConsolePad pad, ConsoleRaw raw);
+#endif
+#ifdef DEV_SETTINGS
+    // Runs on each reading; may remove touches. Set before start.
+    typedef void (*TouchFilter)(controls::PadSample& pad, uint64_t nowUs, bool keyboard);
+    static void setTouchFilter(TouchFilter filter);
+    // From the touch filter: opens the keyboard, the pad neutral.
+    static void requestChat(const char16_t* title, const pf::ime::TextLimits& limits);
+    // Aborts requestChat's keyboard.
+    static void cancelChat();
+    // Takes requestChat's UTF-8 text. Set before start.
+    typedef void (*ChatTaker)(const char* utf8);
+    static void setChatTaker(ChatTaker taker);
+#endif
+
     // Right stick of the last pad reading, injected pad included: -1..1, y down. Any thread.
     static void getRightStick(float* x, float* y);
     // The same shaped with controls::FixedStickShape (garage, free look).
@@ -100,6 +129,9 @@ public:
     };
     // False until a touch. button: latched presses and releases. Any thread.
     static bool getTouch(Touch* touch, bool button = false);
+
+    // Readings of the front panel with a finger on it, so far, whatever takes it. Any thread.
+    static unsigned frontTouches();
 
     // While set, getTouch reports no touch and no button: the front touch does not reach the game. Any thread.
     static void setTouchBlocked(bool blocked);

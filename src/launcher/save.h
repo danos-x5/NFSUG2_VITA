@@ -8,9 +8,9 @@
 
 namespace ug2 { namespace launcher {
 
-// Changed files are edited in place; an unreadable cfg or mod ini is written fresh; registry.txt only if changed.
-void save(const cfgui::Configurator& ui, const std::string& configPath, pf::cfgfile::FileState configState,
-          const std::string& gameFolder);
+// Writes changed and unreadable files; *error: the first failure.
+bool save(const cfgui::Configurator& ui, const std::string& configPath, pf::cfgfile::FileState configState,
+          const std::string& gameFolder, std::string* error = nullptr);
 
 }}
 

@@ -7,6 +7,7 @@
 #include <platform/gxm.h>
 #include <platform/log.h>
 #include <platform/perf.h>
+#include <platform/texmem.h>
 #include <platform/time.h>
 #include <algorithm>
 #include <atomic>
@@ -72,12 +73,16 @@ void event(const char* why)
     }
 #endif
     const pf::gxm::TextureMemory t = pf::gxm::Device::get().textureMemory();
+    uint32_t owners[pf::texmem::Splits];
+    pf::texmem::split(t.counts, owners);
     const unsigned seconds = unsigned(pf::ticksUs() / 1000000u);
     const unsigned frame = s_frameCounter ? s_frameCounter() : 0;
     pf::logInfo("memory: t=%u frame=%u why=%s guest_used=%u guest_free=%u guest_largest=%u guest_ranges=%u "
                 "runtime_used=%u runtime_free=%u runtime_largest=%u blocks=%u heap=%u user_free=%u cdram_free=%u "
                 "phycont_free=%u textures=%u tex_cache=%u tex_total=%u tex_live=%u tex_pending=%u tex_pending_n=%u "
-                "tex_hole=%u tex_failed=%u tex_instant=%u tex_queued=%u tex_rescued=%u tex_peak=%u tex_pending_peak=%u",
+                "tex_hole=%u tex_failed=%u tex_instant=%u tex_queued=%u tex_rescued=%u tex_peak=%u tex_pending_peak=%u "
+                "tex_main=%u tex_main_total=%u tex_main_n=%u tex_cpu=%u tex_cpu_n=%u tex_world=%u tex_cars_shown=%u "
+                "tex_cars_ahead=%u tex_cars_kept=%u tex_cars_other=%u tex_ui=%u tex_targets=%u",
                 seconds, frame, why, unsigned(u.guestUsed), unsigned(u.guestFree), unsigned(u.guestLargest), unsigned(u.guestRanges), unsigned(u.runtimeUsed),
                 unsigned(u.runtimeFree), unsigned(u.runtimeLargest), unsigned(u.blocks), unsigned(heapKb()),
                 unsigned(userFree), unsigned(cdramFree), unsigned(phycontFree),
@@ -85,7 +90,13 @@ void event(const char* why)
                 unsigned((t.usedBytes - t.pendingBytes) / 1024), unsigned(t.pendingBytes / 1024),
                 unsigned(t.pendingCount), unsigned(t.largestHole / 1024), unsigned(t.failures),
                 unsigned(t.instantFrees), unsigned(t.queuedFrees), unsigned(t.rescued),
-                unsigned(t.peakUsedBytes / 1024), unsigned(t.peakPendingBytes / 1024));
+                unsigned(t.peakUsedBytes / 1024), unsigned(t.peakPendingBytes / 1024), unsigned(t.mainUsedBytes / 1024),
+                unsigned(t.mainTotalBytes / 1024), unsigned(t.counts.poolCount[pf::texmem::PoolMain]),
+                unsigned(t.counts.poolBytes[pf::texmem::PoolHost] / 1024),
+                unsigned(t.counts.poolCount[pf::texmem::PoolHost]), unsigned(owners[pf::texmem::SplitGame] / 1024),
+                unsigned(owners[pf::texmem::SplitShown] / 1024), unsigned(owners[pf::texmem::SplitAhead] / 1024),
+                unsigned(owners[pf::texmem::SplitKept] / 1024), unsigned(owners[pf::texmem::SplitCarsOther] / 1024),
+                unsigned(owners[pf::texmem::SplitUi] / 1024), unsigned(owners[pf::texmem::SplitTargets] / 1024));
 }
 
 void tick()

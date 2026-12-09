@@ -39,6 +39,7 @@ struct Spec
     uint32_t maxUlps;       // largest float difference (in ulps) accepted in a float span or st0
     bool compareSt0;        // st0 is a result
     bool bridge;            // calls the D3D bridge: the guest run records the calls, the native run is compared to them
+    bool pure = false;      // the guest run takes the guest bodies of the natives it calls too
 };
 
 #ifdef NFSU_NATIVE_SHADOW
@@ -51,6 +52,14 @@ inline bool enabled()
 {
     return NFSU_DEV_BOOL_CACHED("native_shadow", false);
 }
+
+// While alive, compared natives on this thread run their guest bodies.
+struct GuestOnly
+{
+    bool was;
+    GuestOnly();
+    ~GuestOnly();
+};
 
 inline void call(const Spec& spec, win32::WinApplication* app, x86::CPU& cpu, Body native, Body guest, Declare declare)
 {

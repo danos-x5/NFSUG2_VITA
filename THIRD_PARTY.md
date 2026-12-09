@@ -75,7 +75,7 @@ text is in `src/ug2/mini/LICENSE`. It reads and edits the mods' ini files. It is
 ## Mod downloads
 
 The launcher can fetch a mod's files for the Mods tab (`src/launcher/mods_download.cpp`); only the launcher
-(eboot.bin) links the code and libraries below, the game links none of them. Archives are read with
+(eboot.bin) links the code and libraries below, the game links none of them. The updater shares the transfers. Archives are read with
 [libarchive](https://www.libarchive.org) 3.8.9, BSD 2-Clause License, with liblzma from XZ Utils 5.8.4 (BSD Zero Clause
 License) and bzip2 1.0.8 (its own BSD-style license) for 7z and zip compression. Its RAR readers (RAR4 and RAR5) are
 libarchive's own BSD 2-Clause code, RAR4 with the public-domain PPMd decoder by Igor Pavlov and Dmitry Shkarin; they
@@ -98,6 +98,61 @@ none are in the repository or the VPK, and the download pop-ups credit each host
   and are never written. The pop-up says "Files from MediaFire, via nfsmods.xyz".
 - Development builds only: 'Bayview's Best' Car Pack 2.0.1 by moses ([nfsmods.xyz/mod/5196](https://nfsmods.xyz/mod/5196)),
   from its MediaFire link. The pop-up names moses and "MediaFire, via nfsmods.xyz".
+
+## nfsu2-web free roam
+
+Online free roam is ported from [nfsu2-web](https://github.com/th0mk/nfsu2-web) by th0mk (archived on 9 November
+2026, commit 9e02302), MIT License, "Copyright (c) 2026 th0mk, Portions copyright (c) 2026 Talha Müderrisoğlu (the
+original recompiler and macOS runtime)". The licence text is in `src/roam/LICENSE.nfsu2-web`. Ported files, each marked
+with its origin and its changes at the top:
+
+- `src/roam/roam_core.h`, `src/roam/roam_core.c`: the free-roam core (wire format, session, interpolation), from
+  `runtime/roam_core.{h,c}`; smaller buffers for the Vita (`ROAM_SMALL`), a Vita platform number.
+- `src/roam/names.h`: names that read as a slur, from `runtime/names.h`, unchanged.
+- `src/roam/flags.dat`: the flags before players' names (flag-icons' pictures, MIT License, as his
+  `web/tools/mkflags.mjs` packs them), from `runtime/flags.dat` as the fork (unclejahjah 821c030) carries it.
+- `src/roam/roam_game.c`: the game side (friends' cars, names, minimap arrows, hits, Ghost mode), from
+  `runtime/roam_game.c`; built as `ROAM_HOST_VITA` (`src/roam/roam_host_vita.h`, after `win/roam_asi/roam_host_win.h`),
+  every change marked "(port: ...)".
+- `src/roam/drift.c`: free roam's drift mode, from `runtime/drift.c`, hosted on the Vita as the fork does, without its
+  drift battles; its HUD (roam_game.c `dh_draw`) after the fork's.
+- `src/roam/carsfx.c`: other players' engines, nitrous and hydraulics, from `runtime/carsfx.c`, hosted on the Vita
+  as the fork unclejahjah/NFSUG2Revived-vita (821c030) does; changes marked "(port: ...)".
+- `src/roam/roam_plat.h`, `src/roam/carsfx.h`: from `runtime/`, unchanged; `src/roam/roam_plat_vita.cpp` copies
+  `roam_plat_parse_peers` and `roam_plat_guard` from `runtime/roam_bsd.c`.
+- `tests/roam/roam_unit.c`, `tests/roam/roam_selftest.c`: th0mk's core tests, from `tests/`.
+- `src/roam/mp/mprace.c`, `src/roam/mp/mpcredit.c`, `src/roam/mprace.h`, `src/roam/mpcredit.h`, `src/roam/racenet.h`,
+  `src/roam/mp/game.h`: races from free roam (the trip into the game's LAN race and back, the prize money, the quit
+  fee, the career's win, the evening-out of the cars), from `runtime/`; changes marked "(port: ...)".
+- `src/roam/mp/mpvita.c`, `src/roam/mp/guest.h`: the helpers of his `autotest.c`, `career.c`, `garage.c`,
+  `language.c` and `guest.h` that those files call, on the port.
+- `src/roam/lobbypad.cpp`: the lobby card's d-pad holds, after his `runtime/dinput_pad.c`.
+- `src/launcher/xyz_words.h`: the 1296 words of a new passphrase, from his `web/src/app/vault-words.ts`: EFF's short
+  wordlist 1 (<https://www.eff.org/dice>, by Joseph Bonneau and the EFF, [CC BY 3.0 US](https://creativecommons.org/licenses/by/3.0/us/)),
+  "yo-yo" changed to "yolk" as he did. The passphrase is made as his `vault.ts` `newPhrase` makes it, and the account
+  calls (`src/launcher/account_net.cpp`) follow his `web/server-rs/src/app/names.rs` and `vault.rs`.
+- `tests/servermodule/guestmodule.cpp` (host test only, in no game build): server.dll as a second guest module, after
+  his `runtime/module.c` (and `tools/prepare_module.py`, whose rebasing `tools/recompiler/disasm/image.py` does in
+  place).
+- `src/roam/vlan.cpp`: the virtual LAN, written anew with the rules of his `runtime/web/net_lan.c`.
+
+The free-roam server (`server/`) and the relay framing (`src/roam/relay.h`) follow the design of nfsu2-web's virtual
+LAN switch and free-roam hub (`web/server-rs/crates/lan`, `crates/roam`), written anew in C++ for UDP. Its LAN lobby
+(`server/src/aries.cpp`, `server/src/lanlobby.cpp`) is written from server.dll's own answers to a scripted
+conversation (`tests/lobbyscript.h`, run live against the user's server.dll; nothing of EA's is stored); no code of
+nfsu2-web's `crates/online` is used.
+
+## NFSUG2Revived-vita cloud saves
+
+The cloud saves' protocol code comes from the fork [unclejahjah/NFSUG2Revived-vita](https://github.com/unclejahjah/NFSUG2Revived-vita)
+(`upstream/main` 2c93aa7), MIT License, under the same copyright notice as [LICENSE](LICENSE):
+
+- `src/cloud/vault_zip.h`: its `src/platform/vault_zip.h` (the zip and deflate of a vault box), only the include guard
+  renamed.
+- `src/cloud/vault.cpp`: the passphrase's keys, sealing, opening and the GET and PUT of its
+  `src/platform/cloud_saves.cpp`; the start-up and after-save syncs are the port's.
+- `src/cloud/folder.cpp`: its save-file filter (`kept`, covers left out), safe paths, file writes and backups.
+- `src/cloud/stream_http.cpp`: the reading of an answer of its `request()`.
 
 ## Nikki and Endscript (Binary 2.8.3)
 
@@ -154,8 +209,37 @@ changes to the game's code (`MOD_SWITCHES` and `NATIVE_OVERRIDES` in `tools/reco
 its code. Its settings file is the port's own, as the mod has none. The Mods tab's description is quoted from the mod's
 readme.
 
+## Updater
+
+`src/updater/` follows the self-update design of [PS Vita Alive](https://github.com/VegettoSan/PSVitaAlive)
+(Copyright (c) 2026 VegettoSan / PS Vita Alive Store contributors, MIT License): download, unpack to a staging
+folder, install a helper title, and let it install the new package and start the game again. `helper.c` (the
+NFSU2UPDT title) is its `updater/main.c` with this game's titles and paths; the promote calls in `promote.c` and the
+helper install and launch in `session.cpp` are taken from its `update_checker.cpp` and `updater/main.c`. Its
+transfers use the launcher's `src/launcher/net_curl.cpp` (see [Mod downloads](#mod-downloads)).
+
+The package head (`head.bin`) and `param.sfo` code in `promote.c`, `sha1.c` and `promote_head_template.c` come from
+[vitacompanion](https://github.com/devnoname120/vitacompanion) (Copyright (c) 2019 devnoname120, MIT License). The
+head template in it is [VitaDeploy](https://github.com/SKGleba/VitaDeploy)'s (Copyright (c) 2021 skgleba, MIT
+License), and its SHA-1 is Brad Conte's public-domain implementation. PS Vita Alive's own head template, which is
+GPLv3 (from NeoVitaDB Downloader), is not used.
+
+`power_lock.c` keeps the PS button and auto-suspend off while the tools write files, in the way
+[VitaShell](https://github.com/TheOfficialFloW/VitaShell)'s `powerLock`, `powerUnlock` and power tick thread in
+`utils.c` do (`sceShellUtilLock` with the PS button, `sceKernelPowerTick` with auto-suspend disabled). VitaShell is
+GPLv3; no code is copied, the file is written anew from that description.
+
+The signature check and the online names' keys use [Monocypher](https://monocypher.org) 4.0.2
+(`src/updater/monocypher/`, unmodified), dual-licensed BSD-2-Clause or CC0-1.0; its licence is in `src/updater/monocypher/LICENCE.md`. The updater uses the
+same libcurl, Mbed TLS, Zstandard and zlib and the same CA bundle (`src/launcher/cacert.pem`) as the mod downloads;
+the helper links libvita2d (MIT). The licence texts are in `src/launcher/LICENSES.txt`, which the VPK carries as
+`launcher/LICENSES.txt`.
+
 ## Need for Speed Underground 2
 
 Game code, binaries and assets are the property of Electronic Arts Inc. and its licensors and are not part of this
-repository. Users supply their own copy of the game; the code generated from its executable (`src/ug2/generated/`)
-is not tracked.
+repository, with two exceptions: the LiveArea item icons `sce_sys/livearea/contents/update.png` (texture
+PERFORMANCE_ICON_PACKAGE_4, the level 4 upgrade package from the performance shop, in `FRONTEND/FrontB.lzc`) and
+`config.png` (texture PERFORMANCE_TRANSMISSION, the gears, in `GLOBAL/GLOBALB.BUN`) are the game's own front-end
+icons, © Electronic Arts, scaled and given a shadow. Users supply their own copy of the game; the code generated from
+its executable (`src/ug2/generated/`) is not tracked.

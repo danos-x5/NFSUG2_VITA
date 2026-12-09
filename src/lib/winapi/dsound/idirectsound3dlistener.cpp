@@ -206,9 +206,9 @@ x86::reg32 IDirectSound3DListener::init(WinApplication *app, x86::reg32 memblock
     vtable[13] = 0x400085;   // IDirectSound3DListener_SetOrientation
     vtable[14] = 0x400086;   // IDirectSound3DListener_SetPosition
     vtable[15] = 0x400087;   // IDirectSound3DListener_SetRolloffFactor
-    vtable[17] = 0x400088;   // IDirectSound3DListener_SetVelocity
-    vtable[18] = 0x400089;   // IDirectSound3DListener_CommitDeferredSettings
-    return 19 * sizeof(x86::reg32);
+    vtable[16] = 0x400088;   // IDirectSound3DListener_SetVelocity
+    vtable[17] = 0x400089;   // IDirectSound3DListener_CommitDeferredSettings
+    return 18 * sizeof(x86::reg32);
 }
 
 }}

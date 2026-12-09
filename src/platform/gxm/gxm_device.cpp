@@ -1286,6 +1286,11 @@ TextureMemory Device::textureMemory()
     return m_impl->frames.textureMemory();
 }
 
+TextureRoom Device::textureRoom()
+{
+    return m_impl->frames.textureRoom();
+}
+
 void Device::collectTextures()
 {
     m_impl->frames.collectTextures();
@@ -1307,9 +1312,9 @@ void Device::usePrograms(const char* path)
                 double(perf::now() - start) / 1000.0);
 }
 
-render::TextureStorage* Device::createTexture(const render::TextureDesc& desc)
+render::TextureStorage* Device::createTexture(const render::TextureDesc& desc, const texmem::Tag* owner)
 {
-    return m_impl->frames.createTexture(desc);
+    return m_impl->frames.createTexture(desc, owner);
 }
 
 void Device::writeTexture(render::TextureStorage* texture, uint32_t face, uint32_t level, const void* data,

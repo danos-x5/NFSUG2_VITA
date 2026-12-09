@@ -9,6 +9,7 @@
 #include <platform/cached.h>
 #include <platform/config.h>
 #include <platform/switches.h>
+#include <platform/time.h>
 #include <platform/gxm.h>
 #include <platform/log.h>
 
@@ -93,6 +94,32 @@ struct Box
 
 // HUD units: extents of this flush and of the last flush of the same package.
 std::unordered_map<x86::reg32, Box> s_unitNow, s_unitLast;
+
+// Free roam's panels, each piece an object of its own: the place their maker gave them, renewed each frame it draws
+// one and forgotten after SetPlaceUs (the object may be gone and its memory another's).
+struct SetPlace
+{
+    Place place;
+    uint64_t atUs;
+};
+std::unordered_map<x86::reg32, SetPlace> s_setPlace;
+const uint64_t SetPlaceUs = 250000;
+
+bool setPlace(x86::reg32 object, Place* place)
+{
+    if (s_setPlace.empty())
+        return false;
+    auto set = s_setPlace.find(object);
+    if (set == s_setPlace.end())
+        return false;
+    if (pf::ticksUs() - set->second.atUs > SetPlaceUs)
+    {
+        s_setPlace.erase(set);
+        return false;
+    }
+    *place = set->second.place;
+    return true;
+}
 
 bool uiLog()
 {
@@ -302,7 +329,7 @@ void renderObject(win32::WinApplication* app, x86::CPU& cpu)
     {
         unit = topGroup(object);
         s_unitNow[unit].add(box);
-        const bool fixed = fixedPlace(s_package, rc::ld32(render + 0x14), &place);
+        const bool fixed = setPlace(object, &place) || fixedPlace(s_package, rc::ld32(render + 0x14), &place);
         const bool image = type == TypeImage || type == TypeColoredImage;
         if (!fixed && image && box.x0 <= 1.0f && box.x1 >= 639.0f)
             place = Place::Full;
@@ -363,3 +390,13 @@ void sub_51a5d0(win32::WinApplication* app, x86::CPU& cpu) { widescreen::renderO
 void sub_5c7ec0(win32::WinApplication* app, x86::CPU& cpu) { widescreen::projection(app, cpu); }
 
 }}
+
+// The place of a free roam FE object (roam_game.c): 0 centre, 1 left, 2 right, -1 its own again.
+extern "C" void ug2_widescreen_place(uint32_t object, int place)
+{
+    using ug2::widescreen::Place;
+    if (place < 0 || place > 2)
+        ug2::widescreen::s_setPlace.erase(object);
+    else
+        ug2::widescreen::s_setPlace[object] = { place == 1 ? Place::Left : place == 2 ? Place::Right : Place::Centre, pf::ticksUs() };
+}

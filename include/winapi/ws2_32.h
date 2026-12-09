@@ -5,13 +5,19 @@
 #include <winapi/types.h>
 
 namespace win32 { class WinApplication; }
+namespace win32 { namespace net { class Backend; struct Interface; } }
 
-// Winsock 2. The port is offline: WSAStartup reports the network subsystem as not ready, every socket call fails
-// with WSANOTINITIALISED, name lookups find nothing.
+// Winsock 2 over a socket backend (winapi/netbackend.h): IPv4 stream, datagram and raw sockets, select, local names.
+// Only the calls SPEED2.EXE imports.
 namespace win32 { namespace ws2_32
 {
 
 typedef x86::reg32 SOCKET;
+
+// Backend for the next first WSAStartup; null: the platform's.
+void setBackend(net::Backend* backend);
+// The LAN interface while Winsock runs.
+bool localInterface(net::Interface* out);
 
 int WSAStartup(WinApplication* app, x86::CPU& cpu, WORD wVersionRequested, x86::reg32 lpWSAData);
 int WSACleanup(WinApplication* app, x86::CPU& cpu);
@@ -43,6 +49,12 @@ int getpeername(WinApplication* app, x86::CPU& cpu, SOCKET s, x86::reg32 name, x
 int getsockname(WinApplication* app, x86::CPU& cpu, SOCKET s, x86::reg32 name, x86::reg32 namelen);
 x86::reg32 gethostbyname(WinApplication* app, x86::CPU& cpu, LPCSTR name);
 int gethostname(WinApplication* app, x86::CPU& cpu, x86::reg32 name, int namelen);
+
+// Byte order, imported by server.dll: a short in the low 16 bits. In parentheses: the host has them as macros.
+x86::reg32 (htonl)(WinApplication* app, x86::CPU& cpu, x86::reg32 hostlong);
+x86::reg32 (htons)(WinApplication* app, x86::CPU& cpu, x86::reg32 hostshort);
+x86::reg32 (ntohl)(WinApplication* app, x86::CPU& cpu, x86::reg32 netlong);
+x86::reg32 (ntohs)(WinApplication* app, x86::CPU& cpu, x86::reg32 netshort);
 
 }}
 

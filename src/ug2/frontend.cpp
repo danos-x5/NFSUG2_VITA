@@ -1,6 +1,7 @@
 // Front-end state log (game state, boot flow, FEng commands per frame) and scripted pad input (boot_script, host runs).
 
 #include "frontend.h"
+#include "../roam/carunpack.h"
 #include "padrecord.h"
 
 #include <lib/controls.h>
@@ -227,7 +228,13 @@ void createFileHook(win32::WinApplication* app, x86::CPU& cpu)
     pf::logInfo("fe: open %s at frame %u", path.c_str(), unsigned(rc::ld32(FramesRendered)));
     if (win32::memlog::g_enabled.load(std::memory_order_relaxed) && isWorldLoad(path))
         win32::memlog::event("world load");
+#ifdef DEV_SETTINGS
+    const uint64_t part = roam::unpack::partBegin();
+#endif
     s_createFile(app, cpu);
+#ifdef DEV_SETTINGS
+    roam::unpack::partEnd(part, roam::unpack::PartOpen, 0);
+#endif
 }
 
 bool parseButton(const std::string& name, Press* press)

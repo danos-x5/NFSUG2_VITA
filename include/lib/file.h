@@ -87,6 +87,7 @@ public:
     bool flush();
     int error() const { return m_error; }       // errno of the last failed open, read or write
     bool existed() const { return m_existed; }  // the file was there before the open
+    const std::string& hostName() const { return m_filename; }
 
     static std::string getCurrentDirectory();
     // False if the directory does not exist.
@@ -98,6 +99,12 @@ public:
     static x86::reg32 remove(const char* filename);
     // Closes the read-only files kept open after their close.
     static void dropParked();
+    // While on, cars' .bin files keep handles open.
+    static void holdCars(bool on);
+    // Host opens and reused handles of those files.
+    static void carOpens(unsigned* opened, unsigned* reused);
+    static void (*s_carRead)(const std::string& path, uint32_t bytes, uint64_t t0, uint64_t t1);   // developer: car file reads, any thread
+    static uint64_t (*s_carClock)();
     // Size and free space of the volume holding the data folder, in bytes. False if unknown.
     static bool diskSpace(x86::reg64* total, x86::reg64* free);
     // Guest path's host path, no trailing separator; optionally the overlay's.
@@ -108,6 +115,9 @@ public:
     static void logSave(const char* guestPath, const char* format, ...) __attribute__((format(printf, 2, 3)));
     // Save files committed (temporary file renamed over the target) so far.
     static unsigned saveCommits();
+    static void (*s_saveCommitted)();   // called on the committing thread after each; null: none
+    // C:\save's folder instead of save_dir; before guest code runs.
+    static void setSaveDirectory(const char* path);
     // Applies the filter to reads of files opened later whose host path ends with the suffix (lower case).
     // Before guest code runs.
     static void setReadFilter(const char* pathSuffix, ReadFilter filter);
@@ -115,6 +125,8 @@ public:
     operator void*() { return reinterpret_cast<void*>(static_cast<intptr_t>(m_file)+1); }
 private:
     void initReadFilter();
+    void openHeld();
+    bool takeParked();
 
     int m_file;
     std::string m_filename;
@@ -123,6 +135,7 @@ private:
     off_t m_position = 0;       // file position after the last seek or read of a read-only file
     bool m_seekPending = false; // read-only file: m_position not yet set on the host file
     bool m_parkable = false;    // read-only data file: kept open after close for the next open
+    bool m_held = false;        // ...a car's (holdCars)
     mutable bool m_sizeKnown = false;
     mutable x86::reg32 m_size = 0;
 

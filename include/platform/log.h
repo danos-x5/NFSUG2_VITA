@@ -31,6 +31,15 @@ void logBlockUnlocked(const char* text, unsigned length);
 int logMutexId();
 const char* logFilePath();
 
+// Crash lines: written now, past the mutex, and to crash.txt.
+void logCrash(const char* text, unsigned length);
+
+#ifdef DEV_TOOLS
+// Remote console: every line, info even with log_info off.
+typedef void (*LogTap)(const char* text, unsigned length);
+void logSetTap(LogTap tap);
+#endif
+
 // Logs, flushes and terminates the process.
 [[noreturn]] void fatal(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 

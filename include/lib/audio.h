@@ -2,6 +2,9 @@
 #define LIB_AUDIO_H_
 #include <lib/winapp.h>
 #include <lib/memmap.h>
+#ifdef DEV_SETTINGS
+#include <lib/outputgate.h>
+#endif
 #include <platform/sync.h>
 #include <atomic>
 #include <vector>
@@ -50,6 +53,10 @@ public:
     pf::Mutex& mutex() { return m_mutex; }
     // Output rate for the primary buffer's format; applied before the next block.
     void setOutputRate(x86::reg32 sampleRate);
+#ifdef DEV_SETTINGS
+    // Silent output; needs a call every frame.
+    static void setSilent(bool silent);
+#endif
 
 private:
     static int threadEntry(void* self);
@@ -72,6 +79,10 @@ private:
     pf::Thread*                 m_thread;
     x86::sreg32                 m_accumulator[s_maxGrain * s_channelCount];
     x86::sreg16                 m_output[s_maxGrain * s_channelCount];
+#ifdef DEV_SETTINGS
+    OutputGate                  m_gate;                         // (audio thread)
+    static std::atomic<uint32_t> s_silent;                      // OutputGate's request
+#endif
 };
 
 // DirectSound-style ring buffer in guest memory. While playing, the mixer reads it from the play
@@ -138,6 +149,10 @@ private:
     bool                m_primary;
     unsigned            m_id;           // for audio_log
 };
+
+// Added to every block of the output's mix, 16-bit scale stereo (online free roam's other cars); null: none.
+typedef void (*AudioExtraMix)(int32_t* acc, unsigned frames, unsigned rate);
+void setAudioExtraMix(AudioExtraMix mix);
 
 }
 

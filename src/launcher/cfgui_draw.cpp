@@ -1,13 +1,20 @@
-// Drawing of the start-up screen and manager, styled like VitaShell's settings: dark background, centred
-// headings, labels left of centre, values right of it, a green selection bar.
+// Drawing of Settings and the start-up screen, styled like VitaShell's settings: dark background, centred headings,
+// labels left of centre, values right of it, a green selection bar.
 
 #include "cfgui.h"
+#include "../roam/username.h"
+#include "../roam/xyzphrase.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 
 namespace ug2 { namespace cfgui {
+
+#ifdef DEV_TOOLS
+void (*g_textSink)(int x, int y, int width, int height, const std::string& text) = nullptr;
+#endif
 
 using pf::Setting;
 using pf::SettingType;
@@ -170,6 +177,10 @@ struct Configurator::Painter
     // y is the top of the line; returns the width.
     int text(int x, int y, const std::string& s, uint32_t color, FontSize size)
     {
+#ifdef DEV_TOOLS
+        if (g_textSink && !s.empty())
+            g_textSink(x, y, textWidth(s, size), font.ascent(size) * 4 / 3, s);
+#endif
         int pen = x << 6;
         const int baseline = y + font.ascent(size);
         Glyph g;
@@ -271,6 +282,18 @@ struct Configurator::Painter
             triangle(x + w, cy - h / 2, x, cy, x + w, cy + h / 2, color);
     }
 
+    void tick(float cx, float cy, float r, uint32_t color)
+    {
+        segment(cx - r, cy, cx - r * 0.3f, cy + r * 0.7f, 2.6f, color);
+        segment(cx - r * 0.3f, cy + r * 0.7f, cx + r, cy - r * 0.8f, 2.6f, color);
+    }
+
+    void cross(float cx, float cy, float r, uint32_t color)
+    {
+        segment(cx - r * 0.8f, cy - r * 0.8f, cx + r * 0.8f, cy + r * 0.8f, 2.6f, color);
+        segment(cx - r * 0.8f, cy + r * 0.8f, cx + r * 0.8f, cy - r * 0.8f, 2.6f, color);
+    }
+
     void darken()
     {
         for (int y = 0; y < c.height; ++y)
@@ -288,6 +311,26 @@ namespace
 std::string clip(const std::string& text, size_t chars)
 {
     return text.size() <= chars ? text : text.substr(0, chars - 3) + "...";
+}
+
+// The Online tab names its keys in words.
+std::string rowLabel(const Setting& s)
+{
+    if (!strcmp(s.key, "startup_update_check"))
+        return "Run startup update check";
+    if (!strcmp(s.key, "online_features"))
+        return "Online features";
+    if (!strcmp(s.key, "cloud_saves"))
+        return "Use Cloud Saves";
+    return s.key;
+}
+
+// The description panel's text, longer for some Online rows.
+std::string rowHelp(const Setting& s)
+{
+    if (!strcmp(s.key, "cloud_saves"))
+        return CloudSavesHelp;
+    return s.description;
 }
 
 int firstVisible(int selection, int count, int visible = VisibleRows)
@@ -370,9 +413,18 @@ void drawMessage(Canvas& canvas, const Font& font, const std::vector<std::string
 {
     Configurator::Painter p{ canvas, font };
     p.rect(0, 0, canvas.width, canvas.height, Background);
-    int y = (Height - int(lines.size()) * 32) / 2;
-    for (size_t i = 0; i < lines.size(); ++i, y += 32)
-        p.centred(y, lines[i], i ? Grey : White, FontNormal);
+    std::vector<std::pair<std::string, bool>> shown;
+    for (size_t i = 0; i < lines.size(); ++i)
+    {
+        const std::vector<std::string> parts = wrap(p, lines[i], Width - 80, FontNormal);
+        if (parts.empty())
+            shown.push_back({ std::string(), i == 0 });
+        for (const std::string& part : parts)
+            shown.push_back({ part, i == 0 });
+    }
+    int y = (Height - int(shown.size()) * 32) / 2;
+    for (size_t i = 0; i < shown.size(); ++i, y += 32)
+        p.centred(y, shown[i].first, shown[i].second ? White : Grey, FontNormal);
 }
 
 void Configurator::draw(Canvas& canvas, const Font& font) const
@@ -381,9 +433,6 @@ void Configurator::draw(Canvas& canvas, const Font& font) const
     p.rect(0, 0, canvas.width, canvas.height, Background);
     switch (m_screen)
     {
-    case Screen::Splash:
-        drawSplash(p);
-        break;
     case Screen::Manager:
         drawManager(p);
         break;
@@ -395,12 +444,56 @@ void Configurator::draw(Canvas& canvas, const Font& font) const
         drawManager(p);
         drawPopup(p, "Save these mod and configuration changes?");
         break;
-    case Screen::Launch:
+    case Screen::Closed:
         break;
     case Screen::ConfirmDownload:
     case Screen::DownloadError:
+    case Screen::UpdateError:
         drawManager(p);
         drawPopupFrame(p, popupLines(font), m_screen == Screen::ConfirmDownload);
+        break;
+    case Screen::Updating:
+        drawManager(p);
+        drawUpdating(p);
+        break;
+    case Screen::ConfirmActivate:
+        drawManager(p);
+        drawPopupFrame(p, wrap(p, "Activate online capabilities? This will make the changes listed.", PopupText,
+                               FontNormal), true, "Activate");
+        break;
+    case Screen::Activating:
+        drawManager(p);
+        drawActivating(p);
+        break;
+    case Screen::ActivateError:
+    {
+        drawManager(p);
+        std::vector<std::string> lines = wrap(p, m_error, PopupText, FontNormal);
+        lines.resize(std::min<size_t>(lines.size(), m_errorDetail.empty() ? 3 : 2));
+        drawPopupFrame(p, lines, true, "Try Again");
+        if (!m_errorDetail.empty())
+            p.centred((Height - PopupHeight) / 2 + 98, clip(m_errorDetail, 80), Missing, FontSmall);
+        break;
+    }
+    case Screen::Keyboard:
+        drawKeyboard(p);
+        break;
+    case Screen::NameChecking:
+        drawManager(p);
+        p.darken();
+        p.roundRect((Width - PopupWidth) / 2, (Height - PopupHeight) / 2, PopupWidth, PopupHeight, 16, Panel);
+        p.centred((Height - PopupHeight) / 2 + 60, m_keys, Green, FontNormal);
+        p.centred((Height - PopupHeight) / 2 + 100, "Asking nfsu2.xyz...", White, FontNormal);
+        break;
+    case Screen::NameResult:
+        drawManager(p);
+        drawNameResult(p);
+        break;
+    case Screen::AccountOffer:
+    case Screen::AccountWorking:
+    case Screen::AccountResult:
+        drawManager(p);
+        drawAccount(p);
         break;
     case Screen::Downloading:
         drawManager(p);
@@ -414,36 +507,32 @@ void Configurator::draw(Canvas& canvas, const Font& font) const
     }
 }
 
-void Configurator::drawSplash(Painter& p) const
-{
-    p.centred(140, "Need for Speed Underground 2", White, FontLarge);
-    p.centred(186, "for the PS Vita" + (m_version.empty() ? std::string() : "  " + m_version), Grey, FontSmall);
-    const std::string before = "Press ", after = " to configure.";
-    const int badgeWidth = p.textWidth("START", FontSmall) + 14;
-    const int total = p.textWidth(before, FontNormal) + badgeWidth + 8 + p.textWidth(after, FontNormal);
-    int x = (Width - total) / 2;
-    x += p.text(x, 262, before, White, FontNormal);
-    x += p.badge(x, 261, "START", 28) + 8;
-    p.text(x, 262, after, White, FontNormal);
-    p.centred(300, "Any other button to skip.", Grey, FontNormal);
-    p.centred(372, "Game will launch in 3 Seconds", Grey, FontSmall);
-}
-
 void Configurator::drawManager(Painter& p) const
 {
-    const char* names[2] = { "Mods", "Config" };
-    const int gap = 48;
-    const int w0 = p.textWidth(names[0], FontNormal), w1 = p.textWidth(names[1], FontNormal);
-    const int x0 = Centre - gap / 2 - w0, x1 = Centre + gap / 2;
-    p.badge(x0 - 46, 19, "L", 24);
-    p.badge(x1 + w1 + 18, 19, "R", 24);
-    for (int t = 0; t < 2; ++t)
+    const char* const names[] = { "Mods", "Config", "Online", "Update" };
+    const int gap = 48, mark = 24;
+    int widths[TabCount], total = 0;
+    for (int t = 0; t < TabCount; ++t)
+        total += widths[t] = p.textWidth(names[t], FontNormal);
+    total += (TabCount - 1) * gap + mark;
+    int x = Centre - total / 2;
+    p.badge(x - 46, 19, "L", 24);
+    p.badge(x + total + 18, 19, "R", 24);
+    for (int t = 0; t < TabCount; ++t)
     {
         const bool active = int(m_tab) == t;
-        const int x = t ? x1 : x0, w = t ? w1 : w0;
+        if (t == int(Tab::Online))
+        {
+            if (onlineReady())
+                p.tick(x + 8, 31, 8, Green);
+            else
+                p.cross(x + 8, 31, 8, CircleRed);
+            x += mark;
+        }
         p.text(x, 18, names[t], active ? White : Grey, FontNormal);
         if (active)
-            p.roundRect(x - 4, 50, w + 8, 3, 1.5f, Green);
+            p.roundRect(x - 4, 50, widths[t] + 8, 3, 1.5f, Green);
+        x += widths[t] + gap;
     }
     const int changes = changeCount();
     if (changes)
@@ -452,10 +541,14 @@ void Configurator::drawManager(Painter& p) const
         p.text(Width - 24 - p.textWidth(note, FontSmall), 22, note, Green, FontSmall);
     }
     p.rect(0, HeaderHeight, Width, 1, Rule);
-    if (m_tab == Tab::Config)
-        drawConfigRows(p);
-    else
+    if (m_tab == Tab::Mods)
         drawModRows(p);
+    else if (m_tab == Tab::Update)
+        drawUpdate(p);
+    else
+        drawConfigRows(p);
+    if (m_tab == Tab::Online)
+        drawOnline(p);
 
     drawHints(p, true);
     const BottomRow row = bottomRow(p.font);
@@ -495,7 +588,21 @@ int Configurator::drawHints(Painter& p, bool draw) const
         p.stickIcon(x + 31, hy);
     }
     x += label(x + 46, "Navigate") + 70;
-    const bool config = m_tab == Tab::Config;
+    if (m_tab == Tab::Update)
+    {
+        if (updateState() != UpdateState::Available)
+            return x;
+        if (draw)
+            p.face(x + 9, hy, 9, Face::Cross);
+        return x + 24 + label(x + 24, "Download");
+    }
+    const bool config = m_tab != Tab::Mods;
+    if (signInRow(selection()))
+    {
+        if (draw)
+            p.face(x + 9, hy, 9, Face::Cross);
+        return x + 24 + label(x + 24, usernameRow(selection()) ? "Change the username" : "Change the passphrase");
+    }
     if (draw)
     {
         p.dpad(x + 9, hy, false);
@@ -511,6 +618,8 @@ int Configurator::drawHints(Painter& p, bool draw) const
     }
 #ifndef DEV_SETTINGS
     if (!config)
+#else
+    if (m_tab != Tab::Online)
 #endif
     {
         if (draw)
@@ -550,7 +659,7 @@ Configurator::BottomRow Configurator::bottomRow(const Font& font) const
 
 void Configurator::drawConfigRows(Painter& p) const
 {
-    const int count = rowCount(), sel = selection();
+    const int count = int(rowView().size()), sel = std::min(selection(), rowCount());
     const int top = firstVisible(sel < count ? sel : count - 1, count);
     for (int i = top; i < std::min(count, top + VisibleRows); ++i)
     {
@@ -566,7 +675,7 @@ void Configurator::drawConfigRows(Painter& p) const
         const bool selected = i == sel, changedRow = row.current != row.initial;
         if (selected)
             p.rect(0, y, Width, RowHeight, Bar);
-        const std::string label = clip(s.key, 40);
+        const std::string label = clip(rowLabel(s), 40);
         const int labelWidth = p.textWidth(label, FontNormal);
         p.text(Centre - 18 - labelWidth, ty, label, selected ? White : Label, FontNormal);
         if (changedRow)
@@ -598,6 +707,12 @@ void Configurator::drawConfigRows(Painter& p) const
         const std::string note = atDefault(s, row.current) ? "(default)" : "default " + clip(pf::defaultText(s), 24);
         p.text(x + 16, ty + 3, note, selected ? OnBar : DarkGrey, FontSmall);
     }
+    if (m_usernames && m_tab == Tab::Online)
+    {
+        drawUsernameRow(p);
+        if (AccountsBuilt)
+            drawPassphraseRow(p);
+    }
     if (count > VisibleRows)
     {
         const int trackHeight = VisibleRows * RowHeight;
@@ -606,12 +721,32 @@ void Configurator::drawConfigRows(Painter& p) const
     }
     p.rect(0, DescriptionTop - 4, Width, 1, Rule);
     if (onButtons())
-        description(p, m_buttonFocus ? "Save: write the changes to NeedForSpeedUnderground2.cfg and start the game."
-                                     : "Cancel: start the game without saving the changes.", Grey);
+        description(p, m_buttonFocus ? "Save: write the changes to NeedForSpeedUnderground2.cfg and close."
+                                     : "Cancel: close without saving the changes.", Grey);
+    else if (activateRow(sel))
+        description(p, "Activate online capabilities: makes the changes listed above. Your unsaved changes are saved "
+                       "first; an update restarts the app and the rest goes on after it.", Label);
+    else if (usernameRow(sel))
+        description(p, !m_name.notice.empty() ? m_name.notice
+                       : !AccountsBuilt
+                           ? "Your name at nfsu2.xyz, for all your profiles: 3 to 16 letters, digits, - and _. Saved at once. "
+                             "Online play needs a name no other player claimed there: Check name asks nfsu2.xyz."
+                       : m_name.pass == PassState::Ready
+                           ? "Your name at nfsu2.xyz, for all your profiles: 3 to 16 letters, digits, - and _, or up to 24 "
+                             "for a name your passphrase claimed. Saved at once; Check name asks nfsu2.xyz."
+                           : "Your name at nfsu2.xyz, for all your profiles: 3 to 16 letters, digits, - and _. Saved at once. "
+                             "Without a passphrase, a name someone claimed plays free roam alone: Check name asks nfsu2.xyz.",
+                    m_name.notice.empty() ? Label : Orange);
+    else if (passphraseRow(sel))
+        description(p, m_name.phrase.empty()
+                           ? "The passphrase of your nfsu2.xyz account: nfsu2-xyz and 8 words. It signs you in on the "
+                             "PC and in the browser too. Never share it."
+                           : m_name.phrase + " - your nfsu2.xyz passphrase, " + phraseFileLine() + ". Never share it.",
+                    Label);
     else
     {
         const Setting& s = *configRow(sel).setting;
-        std::string text = s.description;
+        std::string text = rowHelp(s);
         if (s.type == SettingType::String)
             text += " Edit it in the cfg file.";
         if (const char* old = pf::oldKeyOf(s.key))
@@ -636,8 +771,8 @@ std::vector<Configurator::PanelLine> Configurator::panelLines(const Painter& p, 
             lines.push_back({ line, color, indent });
     };
     if (buttons)
-        add(m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and start the game."
-                          : "Cancel: start the game without saving the changes.", Grey, 0);
+        add(m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and close."
+                          : "Cancel: close without saving the changes.", Grey, 0);
     if (!mod)
         return lines;
     if (!mod->view.warning.empty())
@@ -743,7 +878,8 @@ std::vector<std::string> Configurator::popupLines(const Font& font) const
     return wrap(p, popupText(), PopupText, FontNormal);
 }
 
-void Configurator::drawPopupFrame(Painter& p, const std::vector<std::string>& lines, bool choices) const
+void Configurator::drawPopupFrame(Painter& p, const std::vector<std::string>& lines, bool choices, const char* ok,
+                                  const char* back) const
 {
     p.darken();
     const int shown = std::min<int>(MaxPopupLines, int(lines.size())), extra = std::max(0, shown - 3) * 28;
@@ -755,7 +891,7 @@ void Configurator::drawPopupFrame(Painter& p, const std::vector<std::string>& li
     {
         const Rect r = choices ? choiceRect(c) : okRect(0);
         p.roundRect(r.x, r.y, r.w, r.h, 10, rgb(0x34, 0x37, 0x3d));
-        const std::string label = c ? "OK" : "Go Back";
+        const std::string label = c ? ok : back;
         const int content = 24 + 10 + p.textWidth(label, FontNormal);
         const int left = r.x + (r.w - content) / 2;
         p.face(left + 12, r.y + r.h / 2.0f, 12, c ? Face::Cross : Face::Circle);
@@ -806,6 +942,496 @@ void Configurator::drawPopup(Painter& p, const char* title) const
         p.face(left + 12, r.y + r.h / 2.0f, 12, c ? Face::Cross : Face::Circle);
         p.text(left + 34, r.y + (r.h - 26) / 2, label, c ? Green : White, FontNormal);
     }
+}
+
+namespace
+{
+
+const int PlanLineHeight = 20;
+
+// Column and row per line; false: too many, scroll.
+bool placePlan(const std::vector<PlanLine>& lines, int rows, std::vector<std::pair<int, int>>* at)
+{
+    const int count = int(lines.size());
+    at->assign(size_t(count), std::make_pair(0, 0));
+    for (int i = 0; i < count; ++i)
+        (*at)[size_t(i)].second = i;
+    if (count <= rows)
+        return true;
+    int used[2] = { 0, 0 };
+    for (int start = 0; start < count;)
+    {
+        int end = start + 1;
+        while (end < count && !lines[size_t(end)].heading)
+            ++end;
+        const int size = end - start, column = used[0] + size <= rows ? 0 : 1;
+        if (used[column] + size > rows)
+        {
+            for (int i = 0; i < count; ++i)
+                (*at)[size_t(i)] = std::make_pair(0, i);
+            return false;
+        }
+        for (int i = start; i < end; ++i)
+            (*at)[size_t(i)] = std::make_pair(column, used[column] + i - start);
+        used[column] += size;
+        start = end;
+    }
+    return true;
+}
+
+}
+
+int Configurator::planTop() const
+{
+    return ListTop + (m_usernames ? 5 : 3) * RowHeight + 40;
+}
+
+int Configurator::planLinesShown() const
+{
+    return (activateButtonRect().y - 6 - planTop()) / PlanLineHeight;
+}
+
+void Configurator::drawUsernameRow(Painter& p) const
+{
+    const int y = ListTop + int(rowView().size()) * RowHeight;
+    const bool selected = usernameRow(selection());
+    if (selected)
+        p.rect(0, y, Width, RowHeight, Bar);
+    const std::string label = "Username";
+    p.text(Centre - 18 - p.textWidth(label, FontNormal), y + 1, label, selected ? White : Label, FontNormal);
+    const bool wrong = !m_name.problem.empty();
+    std::string shown = m_name.name.empty() ? "(none)" : m_name.name;
+    const std::string state = nameStateText();
+    const int room = Width - 16 - (Centre + 28) - 16 - p.textWidth(state, FontSmall);
+    const FontSize size = p.textWidth(shown, FontNormal) > room ? FontSmall : FontNormal;
+    for (size_t keep = shown.size(); p.textWidth(shown, size) > room && keep > 1;)
+        shown = m_name.name.substr(0, --keep) + "...";
+    const int width = p.text(Centre + 28, y + (size == FontSmall ? 4 : 1), shown,
+                             selected ? White : wrong ? CircleRed : Green, size);
+    p.text(Centre + 28 + width + 16, y + 4, state, selected ? OnBar : wrong ? CircleRed : DarkGrey, FontSmall);
+}
+
+void Configurator::drawPassphraseRow(Painter& p) const
+{
+    const int y = ListTop + (int(rowView().size()) + 1) * RowHeight;
+    const bool selected = passphraseRow(selection());
+    if (selected)
+        p.rect(0, y, Width, RowHeight, Bar);
+    const std::string label = "Passphrase";
+    p.text(Centre - 18 - p.textWidth(label, FontNormal), y + 1, label, selected ? White : Label, FontNormal);
+    const bool wrong = m_name.pass == PassState::Invalid || m_name.pass == PassState::Failed ||
+                       m_name.pass == PassState::Unavailable;
+    std::string shown = m_name.phrase.empty() ? "(none)" : m_name.phrase;
+    const std::string state = passStateText();
+    const int room = Width - 16 - (Centre + 28) - 16 - p.textWidth(state, FontSmall);
+    for (size_t keep = shown.size(); p.textWidth(shown, FontSmall) > room && keep > 1;)
+        shown = m_name.phrase.substr(0, --keep) + "...";
+    const int width = p.text(Centre + 28, y + 4, shown, selected ? White : wrong ? CircleRed : Green, FontSmall);
+    p.text(Centre + 28 + width + 16, y + 4, state, selected ? OnBar : wrong ? CircleRed : DarkGrey, FontSmall);
+}
+
+Rect keyboardButtonRect(int which)
+{
+    return which ? Rect{ Width / 2 + 10, 184, 250, ButtonHeight } : Rect{ Width / 2 - 10 - 176, 184, 176, ButtonHeight };
+}
+
+void Configurator::drawKeyboard(Painter& p) const
+{
+    p.centred(22, m_forPassphrase ? "Passphrase" : "Username", White, FontLarge);
+    p.rect(0, HeaderHeight, Width, 1, Rule);
+    const int boxX = 160, boxW = Width - 2 * boxX;
+    p.roundRect(boxX, 88, boxW, 48, 10, Panel);
+    const std::string shown = keyboardText();
+    const std::string count = m_forPassphrase
+        ? std::to_string(roam::xyz::phraseWords(m_keys).size()) + " / " + std::to_string(roam::xyz::PhraseWords) + " words"
+        : std::to_string(m_keys.size()) + " / " + std::to_string(keyboardMax());
+    const int room = boxW - 36 - p.textWidth(count, FontSmall) - 16;
+    const FontSize size = p.textWidth(shown, FontNormal) > room ? FontSmall : FontNormal;
+    size_t from = 0;
+    while (from < shown.size() && p.textWidth(shown.substr(from), size) > room)
+        ++from;
+    const int textY = size == FontSmall ? 102 : 98;
+    p.text(boxX + 18, textY, shown.substr(from), White, size);
+    const size_t caret = std::max<size_t>(size_t(m_caret), from);
+    p.rect(boxX + 18 + p.textWidth(shown.substr(from, caret - from), size), 98, 2, 28, Green);
+    p.text(boxX + boxW - 16 - p.textWidth(count, FontSmall), 101, count, Grey, FontSmall);
+    const bool wrong = m_keyTried && !keyboardProblem().empty();
+    p.centred(152, keyboardNote(), wrong ? CircleRed : m_dropped ? Orange : Grey, FontSmall);
+    for (int b = 0; b < 2; ++b)
+    {
+        const Rect r = keyboardButtonRect(b);
+        p.roundRect(r.x, r.y, r.w, r.h, 10, Panel);
+        const std::string label = b ? (m_signIn ? "Sign In" : m_forPassphrase ? "Save" : "Check name") : "Cancel";
+        const int iconWidth = b ? p.textWidth("START", FontSmall) + 14 : 22;
+        const int at = r.x + (r.w - iconWidth - 10 - p.textWidth(label, FontNormal)) / 2;
+        if (b)
+            p.badge(at, r.y + 6, "START", 26);
+        else
+            p.face(at + 11, r.y + r.h / 2.0f, 11, Face::Circle);
+        p.text(at + iconWidth + 10, r.y + 6, label, White, FontNormal);
+    }
+}
+
+void Configurator::drawNameResult(Painter& p) const
+{
+    std::string text;
+    const bool kept = m_name.name == m_name.wanted;
+    switch (m_name.answer)
+    {
+    case NameState::Yours:
+        text = m_name.wanted + " is claimed by your passphrase. It is your username now.";
+        break;
+    case NameState::Free:
+        text = kept && !AccountsBuilt ? m_name.wanted + " is free at nfsu2.xyz. It is your username now."
+               : kept ? m_name.wanted + " is not claimed at nfsu2.xyz. It is your username now; to play online, create "
+                        "your account with it at nfsu2.xyz in a browser, then enter its passphrase in Passphrase."
+                    : "Over 16 characters, a name must be claimed by your passphrase: " + m_name.wanted +
+                          " is not. You keep " + m_name.name + ".";
+        break;
+    case NameState::Taken:
+        if (!m_name.notice.empty())
+            text = m_name.notice;
+        else if (kept)
+            text = "Your username " + m_name.name + " is claimed by another player at nfsu2.xyz: free roam would show "
+                   "you nobody. " + (AccountsBuilt ? "Change it, or set the passphrase that claimed it." : "Change it.");
+        else
+            text = m_name.wanted + " is claimed by another player at nfsu2.xyz. " +
+                   (AccountsBuilt ? "If it is yours, set its passphrase first. " : "Pick another name. ") + "You keep " +
+                   m_name.name + ".";
+        break;
+    case NameState::NotAllowed:
+        text = !m_name.notice.empty() ? m_name.notice
+               : kept ? "Your username " + m_name.name + " is not allowed at nfsu2.xyz. Change it."
+                      : m_name.wanted + " is not allowed at nfsu2.xyz. You keep " + m_name.name + ".";
+        break;
+    case NameState::Limited:
+        text = "nfsu2.xyz asks to wait: try again later. You keep " + m_name.name + ".";
+        break;
+    default:
+        text = kept ? "No answer from nfsu2.xyz. Your username is " + m_name.wanted + "; check it later."
+                    : "No answer from nfsu2.xyz. You keep " + m_name.name + ".";
+        break;
+    }
+    if (!m_name.error.empty())
+        text = "The username could not be saved: " + m_name.error;
+    const bool again = nameAgain();
+    drawPopupFrame(p, wrap(p, text, PopupText, FontNormal), again, again ? "Edit" : "OK");
+}
+
+void Configurator::drawAccount(Painter& p) const
+{
+    const std::vector<std::string> lines = wrap(p, accountText(), PopupText, FontNormal);
+    if (m_screen == Screen::AccountWorking)
+    {
+        p.darken();
+        p.roundRect((Width - PopupWidth) / 2, (Height - PopupHeight) / 2, PopupWidth, PopupHeight, 16, Panel);
+        p.centred((Height - PopupHeight) / 2 + 60, m_accountName, Green, FontNormal);
+        p.centred((Height - PopupHeight) / 2 + 100, lines.empty() ? std::string() : lines[0], White, FontNormal);
+        return;
+    }
+    if (m_screen == Screen::AccountOffer)
+    {
+        drawPopupFrame(p, lines, true, "Passphrase");
+        return;
+    }
+    if (!accountChoices())
+        drawPopupFrame(p, lines, false);
+    else
+        drawPopupFrame(p, lines, true, "Try Again", "Other Name");
+}
+
+int Configurator::planScrollMax() const
+{
+    const std::vector<PlanLine> lines = planLines();
+    std::vector<std::pair<int, int>> at;
+    return placePlan(lines, planLinesShown(), &at) ? 0 : int(lines.size()) - planLinesShown();
+}
+
+void Configurator::drawOnline(Painter& p) const
+{
+    const OnlineNet::Status& s = m_netStatus;
+    std::string server = s.xyz ? "nfsu2.xyz: " : "US server: ";
+    if (!m_net)
+        server += "no network in this build";
+    else if (!s.pings)
+        server += "checking...";
+    else if (s.reachable)
+        server += "ping " + std::to_string(s.pingMs) + " ms";
+    else
+        server += "not answering";
+    const uint32_t serverColor = s.pings && !s.reachable ? CircleRed : Grey;
+    const int top = planTop() - 32, PlanTop = planTop();
+    if (onlineReady())
+    {
+        p.centred(top + 24, "Ready for online play", Green, FontNormal);
+        p.centred(top + 58, server, serverColor, FontSmall);
+        if (s.checks && !s.checkError.empty())
+            p.centred(top + 58 + PanelLineHeight, clip("Update check failed: " + s.checkError, 90), DarkGrey, FontSmall);
+        return;
+    }
+    const bool activation = activationNeeded();
+    p.text(40, top, activation ? "Online play needs these changes:" : "Online play is not available", CircleRed,
+           FontNormal);
+    p.text(Width - 28 - p.textWidth(server, FontSmall), top + 4, server, serverColor, FontSmall);
+    if (!activation)
+    {
+        const std::vector<std::string> problems = onlineProblems();
+        for (size_t i = 0; i < std::min<size_t>(6, problems.size()); ++i)
+            p.text(64, PlanTop + int(i) * PlanLineHeight, problems[i], Orange, FontSmall);
+        return;
+    }
+    const std::vector<PlanLine> lines = planLines();
+    const int rows = planLinesShown(), count = int(lines.size());
+    std::vector<std::pair<int, int>> at;
+    const bool placed = placePlan(lines, rows, &at), two = placed && count > rows;
+    const int first = placed ? 0 : std::max(0, std::min(m_onlineScroll, count - rows));
+    const int last = placed ? count : std::min(count, first + rows);
+    for (int i = first; i < last; ++i)
+    {
+        const int x = at[size_t(i)].first ? Centre + 20 : 40;
+        const int y = PlanTop + (at[size_t(i)].second - first) * PlanLineHeight;
+        const size_t chars = two ? 48 : 96;
+        if (lines[size_t(i)].heading)
+            p.text(x, y, clip(lines[size_t(i)].text, chars), Orange, FontSmall);
+        else
+            p.text(x + 24, y, clip(lines[size_t(i)].text, chars - 3), Label, FontSmall);
+    }
+    if (!placed)
+    {
+        const int track = rows * PlanLineHeight, thumb = std::max(16, track * rows / count);
+        p.roundRect(Width - 16, PlanTop + (track - thumb) * first / (count - rows), 3, thumb, 1.5f, DarkGrey);
+        const int more = count - last;
+        const std::string hint = more ? "Right stick: scroll, " + std::to_string(more) + " more" : "Right stick: scroll";
+        p.text(Width - 28 - p.textWidth(hint, FontSmall), PlanTop + track - PlanLineHeight, hint, DarkGrey, FontSmall);
+    }
+    const Rect button = activateButtonRect();
+    const bool focused = activateRow(selection());
+    p.roundRect(button.x, button.y, button.w, button.h, 10, focused ? Bar : Panel);
+    const char* const text = "Activate online capabilities";
+    const int contentX = button.x + (button.w - 22 - 10 - p.textWidth(text, FontNormal)) / 2;
+    p.face(contentX + 11, button.y + button.h / 2.0f, 11, Face::Cross);
+    p.text(contentX + 32, button.y + 6, text, White, FontNormal);
+}
+
+Rect updaterButtonRect()
+{
+    const int w = 220;
+    return Rect{ (Width - w) / 2, DescriptionTop - 4 - 12 - ButtonHeight, w, ButtonHeight };
+}
+
+Rect activateButtonRect()
+{
+    const int w = 400;
+    return Rect{ (Width - w) / 2, DescriptionTop - 4 - 6 - ButtonHeight, w, ButtonHeight };
+}
+
+void Configurator::drawActivating(Painter& p) const
+{
+    p.darken();
+    const int x = (Width - PopupWidth) / 2, y = (Height - PopupHeight) / 2;
+    p.roundRect(x, y, PopupWidth, PopupHeight, 16, Panel);
+    p.centred(y + 24, "Activating online capabilities", White, FontNormal);
+    std::string step, sizes;
+    float fraction = -1.0f;
+    bool cancel = false, helper = false;
+    switch (m_actStep)
+    {
+    case ActivateStep::Save:
+        step = "Saving your changes";
+        break;
+    case ActivateStep::Update:
+    {
+        if (!m_actStarted)
+        {
+            step = "Checking for the update";
+            break;
+        }
+        static const char* const Stages[] = { "Downloading", "Unpacking", "Installing the updater",
+                                              "Installing the updater", "", "" };
+        const OnlineNet::Install& i = m_install;
+        step = "Updating to version " + m_netStatus.latest + ": " +
+               (i.stage == UpdateStage::Download && i.total && i.done >= i.total ? "Checking the download"
+                                                                                 : Stages[int(i.stage)]);
+        if (i.total)
+        {
+            fraction = float(std::min(i.done, i.total)) / float(i.total);
+            char text[64];
+            snprintf(text, sizeof(text), "%.1f of %.1f MB", i.done / 1048576.0, i.total / 1048576.0);
+            sizes = text;
+        }
+        helper = i.stage == UpdateStage::Helper || i.stage == UpdateStage::Ready;
+        cancel = !helper;
+        break;
+    }
+    case ActivateStep::Download:
+        if (m_actStarted)
+        {
+            const ModView& view = m_mods[m_download].view;
+            step = "Downloading the " + (view.downloadName.empty() ? view.name : view.downloadName) + " files";
+            fraction = m_progress.fraction;
+            sizes = progressText();
+            cancel = true;
+        }
+        else
+            step = "Downloading mod files";
+        break;
+    case ActivateStep::Values:
+    case ActivateStep::Done:
+        step = "Setting the mod and configuration values";
+        break;
+    }
+    p.centred(y + 58, step, Label, FontSmall);
+    const int barX = x + 40, barY = y + 86, barW = PopupWidth - 80, barH = 12;
+    if (fraction >= 0.0f)
+    {
+        p.roundRect(barX, barY, barW, barH, barH / 2.0f, Rule);
+        const float filled = barW * std::min(1.0f, fraction);
+        if (filled >= float(barH))
+            p.roundRect(barX, barY, filled, barH, barH / 2.0f, Green);
+        p.centred(y + 106, sizes, Grey, FontSmall);
+    }
+    if (helper)
+        p.centred(y + 144, "Do not switch off the Vita. The updater app takes over in a moment.", Grey, FontSmall);
+    else if (cancel && (m_cancelUpdate || m_stopping))
+        p.centred(y + 144, "Cancelling...", Grey, FontSmall);
+    else if (cancel)
+    {
+        const int width = 24 + 8 + p.textWidth("Cancel", FontSmall), left = (Width - width) / 2;
+        p.face(left + 10, y + 155, 10, Face::Circle);
+        p.text(left + 28, y + 144, "Cancel", Grey, FontSmall);
+    }
+}
+
+void Configurator::drawUpdate(Painter& p) const
+{
+    const UpdateState state = updateState();
+    const OnlineNet::Status& s = m_netStatus;
+    const std::string current = "Current version: v" + m_version;
+    const Rect button = updaterButtonRect();
+    const int noticeTop = state == UpdateState::Available ? button.y - 8 - 2 * PanelLineHeight : 300;
+    switch (state)
+    {
+    case UpdateState::Unavailable:
+        p.centred(180, "This build has no updater.", White, FontLarge);
+        p.centred(230, current, Grey, FontSmall);
+        break;
+    case UpdateState::Checking:
+        p.centred(180, "Checking for updates...", White, FontLarge);
+        p.centred(230, current, Grey, FontSmall);
+        break;
+    case UpdateState::Latest:
+        p.centred(180, "You're on the latest version (v" + m_version + ")", Green, FontLarge);
+        break;
+    case UpdateState::CheckFailed:
+    {
+        p.centred(150, "Could not check for updates", White, FontLarge);
+        p.centred(196, current, Grey, FontSmall);
+        const std::vector<std::string> lines = wrap(p, s.checkError, Width - 120, FontSmall);
+        for (size_t l = 0; l < std::min<size_t>(2, lines.size()); ++l)
+            p.centred(226 + int(l) * 22, lines[l], Missing, FontSmall);
+        p.centred(272, "Checked again in a minute while this tab is open.", DarkGrey, FontSmall);
+        break;
+    }
+    case UpdateState::Available:
+    {
+        p.centred(ListTop + 2, "Update v" + s.latest + " available", Green, FontLarge);
+        p.centred(ListTop + 42, current, Grey, FontSmall);
+        const int top = ListTop + 70;
+        const int room = ((m_notice.empty() ? button.y - 8 : noticeTop - 4) - top) / PanelLineHeight;
+        std::vector<std::string> lines;
+        for (const std::string& note : s.notes)
+            for (const std::string& line : wrap(p, note, Width - 56, FontSmall))
+                lines.push_back(line);
+        if (lines.empty())
+            lines.push_back("No release notes.");
+        for (int l = 0; l < std::min(int(lines.size()), room); ++l)
+            p.text(28, top + l * PanelLineHeight, l == room - 1 && int(lines.size()) > room ? lines[l] + " ..." : lines[l],
+                   Label, FontSmall);
+        const bool focused = !onButtons();
+        p.roundRect(button.x, button.y, button.w, button.h, 10, focused ? Bar : Panel);
+        const int contentX = button.x + (button.w - 22 - 10 - p.textWidth("Download", FontNormal)) / 2;
+        p.face(contentX + 11, button.y + button.h / 2.0f, 11, Face::Cross);
+        p.text(contentX + 32, button.y + 6, "Download", White, FontNormal);
+        break;
+    }
+    }
+    if (!m_notice.empty())
+    {
+        const std::vector<std::string> lines = wrap(p, m_notice, Width - 120, FontSmall);
+        for (size_t l = 0; l < std::min<size_t>(2, lines.size()); ++l)
+            p.centred(noticeTop + int(l) * PanelLineHeight, lines[l], m_noticeGood ? Green : Missing, FontSmall);
+    }
+    p.rect(0, DescriptionTop - 4, Width, 1, Rule);
+    if (onButtons())
+        description(p, m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and close."
+                                     : "Cancel: close without saving the changes.", Grey);
+    else
+        description(p, "Download: save any changes, fetch the update from the server, install it, and then return to "
+                       "the LiveArea. The PS button is off until then.", Label);
+}
+
+void Configurator::drawUpdating(Painter& p) const
+{
+    p.darken();
+    const int x = (Width - PopupWidth) / 2, y = (Height - PopupHeight) / 2;
+    p.roundRect(x, y, PopupWidth, PopupHeight, 16, Panel);
+    p.centred(y + 24, "Updating to version " + m_netStatus.latest, White, FontNormal);
+    static const char* const Stages[] = { "Downloading", "Unpacking", "Installing the updater", "Installing the updater",
+                                          "", "" };
+    const OnlineNet::Install& i = m_install;
+    const bool checking = i.stage == UpdateStage::Download && i.total && i.done >= i.total;
+    p.centred(y + 58, checking ? "Checking the download" : Stages[int(i.stage)], Label, FontSmall);
+    const int barX = x + 40, barY = y + 86, barW = PopupWidth - 80, barH = 12;
+    p.roundRect(barX, barY, barW, barH, barH / 2.0f, Rule);
+    if (i.total)
+    {
+        const float filled = barW * float(std::min(i.done, i.total)) / float(i.total);
+        if (filled >= float(barH))
+            p.roundRect(barX, barY, filled, barH, barH / 2.0f, Green);
+        char text[64];
+        snprintf(text, sizeof(text), "%.1f of %.1f MB", i.done / 1048576.0, i.total / 1048576.0);
+        p.centred(y + 106, text, Grey, FontSmall);
+    }
+    if (i.stage == UpdateStage::Helper || i.stage == UpdateStage::Ready)
+        p.centred(y + 144, "Do not switch off the Vita. The updater app takes over in a moment.", Grey, FontSmall);
+    else if (m_cancelUpdate)
+        p.centred(y + 144, "Cancelling...", Grey, FontSmall);
+    else
+    {
+        const int width = 24 + 8 + p.textWidth("Cancel", FontSmall), left = (Width - width) / 2;
+        p.face(left + 10, y + 155, 10, Face::Circle);
+        p.text(left + 28, y + 144, "Cancel", Grey, FontSmall);
+    }
+}
+
+Rect startButtonRect(int which)
+{
+    const int w = 450, between = 20;
+    return Rect{ (Width - 2 * w - between) / 2 + which * (w + between), 420, w, 44 };
+}
+
+void OnlineStartScreen::draw(Canvas& canvas, const Font& font) const
+{
+    Configurator::Painter p{ canvas, font };
+    p.rect(0, 0, canvas.width, canvas.height, Background);
+    p.centred(48, "Online mode not available", White, FontLarge);
+    int y = 112;
+    for (size_t i = 0; i < m_unmet.size() && y < 380; ++i, y += 26)
+        p.centred(y, i < 10 ? m_unmet[i] : "...", Orange, FontNormal);
+    for (int b = 0; b < 2; ++b)
+    {
+        const Rect r = startButtonRect(b);
+        p.roundRect(r.x, r.y, r.w, r.h, 10, Panel);
+        const std::string label = b ? StartSettingsLabel : StartOfflineLabel;
+        const int iconWidth = b ? p.textWidth("START", FontSmall) + 14 : 22;
+        const int contentX = r.x + (r.w - iconWidth - 10 - p.textWidth(label, FontSmall)) / 2;
+        if (b)
+            p.badge(contentX, r.y + 10, "START", 24);
+        else
+            p.face(contentX + 11, r.y + r.h / 2.0f, 11, Face::Circle);
+        p.text(contentX + iconWidth + 10, r.y + 11, label, White, FontSmall);
+    }
+    p.centred(486, StartFootnote, Grey, FontSmall);
 }
 
 }}

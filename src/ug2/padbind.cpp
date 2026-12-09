@@ -188,6 +188,8 @@ void logZonesLive()
 }
 #endif
 
+unsigned s_engageTaps;
+
 // Feeds the first pad's Headlights action (a cleared mask bit is held) to headlights::frame.
 void headlightsFrame()
 {
@@ -218,6 +220,8 @@ void sendWorldRequests(win32::WinApplication* app, x86::CPU& cpu)
         if (zones & (1u << r.zone))
             requestEvent(app, cpu, r.event, r.name);
     }
+    if (zones & (1u << controls::HudShop))
+        ++s_engageTaps;
 }
 
 void program(win32::WinApplication* app, x86::CPU& cpu)
@@ -339,6 +343,11 @@ void configure(win32::WinApplication& app)
     s_peekMessage = app.replaceMethod(rc::ld32(PeekMessageSlot), peekMessageHook);
     controls::setHudZones(hudtouch::zones());
     pf::logInfo("padbind: port defaults in the EMS table, then the game's own bindings");
+}
+
+unsigned engageTaps()
+{
+    return s_engageTaps;
 }
 
 }}

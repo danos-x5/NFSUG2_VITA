@@ -10,10 +10,12 @@
 #include <platform/perf.h>
 #include <platform/stall.h>
 #include <platform/texture.h>
+#include <platform/time.h>
 #include <psp2/kernel/threadmgr.h>
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <malloc.h>
 
 #define NFSU_SHADERS(X) \
     X(ff_v) X(ff_screen_v) X(world_v) X(world_proj_v) X(worldheadlight_v) X(worldreflect_v) \
@@ -369,188 +371,6 @@ void* FramePool::take(uint32_t minimum, uint32_t* size)
     return c.base;
 }
 
-// ---- GpuHeap -------------------------------------------------------------------------------------------------------
-
-GpuHeap::GpuHeap(const char* name, SceKernelMemBlockType type, uint32_t chunkSize, uint32_t attributes)
-    :   m_name(name), m_type(type), m_chunkSize(chunkSize), m_attributes(attributes)
-{
-}
-
-GpuHeap::~GpuHeap()
-{
-    for (Chunk* c : m_chunks)
-    {
-        sceGxmUnmapMemory(c->base);
-        sceKernelFreeMemBlock(c->uid);
-        delete c;
-    }
-}
-
-bool GpuHeap::addChunk(uint32_t minimum)
-{
-    const uint32_t granularity = m_type == SCE_KERNEL_MEMBLOCK_TYPE_USER_CDRAM_RW ? 256 * 1024 : 4096;
-    const uint32_t least = alignUp(minimum, granularity);
-    uint32_t size = alignUp(std::max(minimum, m_chunkSize), granularity);
-    if (m_limit && m_totalBytes + size > m_limit)
-    {
-        const uint32_t left = m_limit > m_totalBytes ? (m_limit - m_totalBytes) / granularity * granularity : 0;
-        m_full = left < least;
-        if (m_full)
-            return false;
-        size = left;
-    }
-    const bool timed = perf::hitch();
-    const uint32_t start = timed ? perf::now() : 0;
-    const uint32_t smallest = std::max<uint32_t>(least, 1024 * 1024);
-    SceUID uid = sceKernelAllocMemBlock(m_name, m_type, size, nullptr);
-    while (uid < 0 && size > smallest)
-    {
-        size = std::max(smallest, alignUp(size / 2, granularity));
-        uid = sceKernelAllocMemBlock(m_name, m_type, size, nullptr);
-    }
-    m_full = uid < 0;
-    if (m_full)
-        return false;
-    void* base = nullptr;
-    sceKernelGetMemBlockBase(uid, &base);
-    if (sceGxmMapMemory(base, size, SceGxmMemoryAttribFlags(m_attributes)) < 0)
-    {
-        sceKernelFreeMemBlock(uid);
-        return false;
-    }
-    Chunk* c = new Chunk{ uid, static_cast<uint8_t*>(base), size, {} };
-    c->holes[0] = size;
-    m_chunks.push_back(c);
-    m_totalBytes += size;
-    if (timed)
-        growth(size, perf::now() - start);
-    logInfo("gxm: %s heap +%u KB, %u of %u KB in use", m_name, size / 1024, m_usedBytes / 1024, m_totalBytes / 1024);
-    return true;
-}
-
-void* GpuHeap::allocate(uint32_t size, uint32_t alignment, bool quiet)
-{
-    // Whole alignment units: smaller sizes leave a sliver hole per block that every search walks.
-    size = alignUp(size ? size : 1, std::max<uint32_t>(alignment, 16));
-    for (int attempt = 0; attempt < 2; ++attempt)
-    {
-        for (Chunk* c : m_chunks)
-        {
-            for (auto it = c->holes.begin(); it != c->holes.end(); ++it)
-            {
-                const uint32_t start = alignUp(it->first, alignment);
-                if (start + size > it->first + it->second)
-                    continue;
-                const uint32_t holeStart = it->first, holeEnd = it->first + it->second;
-                c->holes.erase(it);
-                if (start > holeStart)
-                    c->holes[holeStart] = start - holeStart;
-                if (start + size < holeEnd)
-                    c->holes[start + size] = holeEnd - (start + size);
-                void* p = c->base + start;
-                m_used[p] = std::make_pair(c, size);
-                m_usedBytes += size;
-                return p;
-            }
-        }
-        if (attempt == 0 && !addChunk(size + alignment))
-            break;
-    }
-    if (!quiet)
-        failed(size);
-    return nullptr;
-}
-
-void GpuHeap::failed(uint32_t size)
-{
-    // A log line costs about 20 ms on the Vita without log_async: the first few, then every 64th.
-    if (++m_failures <= 4 || m_failures % 64 == 0)
-        logError("gxm: %s heap: no memory for %u KB (%u of %u KB in use, largest hole %u KB, failure %u)", m_name,
-                 size / 1024, m_usedBytes / 1024, m_totalBytes / 1024, largestHole() / 1024, m_failures);
-}
-
-uint32_t GpuHeap::largestHole() const
-{
-    uint32_t largest = 0;
-    for (const Chunk* c : m_chunks)
-        for (const auto& hole : c->holes)
-            largest = std::max(largest, hole.second);
-    return largest;
-}
-
-uint32_t GpuHeap::sizeOf(void* pointer) const
-{
-    const auto it = m_used.find(pointer);
-    return it == m_used.end() ? 0 : it->second.second;
-}
-
-void GpuHeap::free(void* pointer)
-{
-    auto it = m_used.find(pointer);
-    if (it == m_used.end())
-        return;
-    Chunk* c = it->second.first;
-    uint32_t start = uint32_t(static_cast<uint8_t*>(pointer) - c->base);
-    uint32_t size = it->second.second;
-    m_usedBytes -= size;
-    m_used.erase(it);
-    auto next = c->holes.lower_bound(start);
-    if (next != c->holes.end() && next->first == start + size)
-    {
-        size += next->second;
-        next = c->holes.erase(next);
-    }
-    if (next != c->holes.begin())
-    {
-        auto previous = std::prev(next);
-        if (previous->first + previous->second == start)
-        {
-            start = previous->first;
-            size += previous->second;
-            c->holes.erase(previous);
-        }
-    }
-    c->holes[start] = size;
-    if (m_shrink && size == c->size)
-        trim(c);
-}
-
-// Frees an empty chunk when another empty one stays as a spare.
-void GpuHeap::trim(Chunk* chunk)
-{
-    bool spare = false;
-    for (const Chunk* c : m_chunks)
-        spare = spare || (c != chunk && c->holes.size() == 1 && c->holes.begin()->second == c->size);
-    if (!spare)
-        return;
-    sceGxmUnmapMemory(chunk->base);
-    sceKernelFreeMemBlock(chunk->uid);
-    m_totalBytes -= chunk->size;
-    m_full = false;
-    m_chunks.erase(std::find(m_chunks.begin(), m_chunks.end(), chunk));
-    logInfo("gxm: %s heap -%u KB, %u of %u KB in use", m_name, chunk->size / 1024, m_usedBytes / 1024,
-            m_totalBytes / 1024);
-    delete chunk;
-}
-
-void GpuHeap::trimEmpty()
-{
-    for (size_t i = m_chunks.size(); m_shrink && i-- > 0;)
-    {
-        Chunk* c = m_chunks[i];
-        if (c->holes.size() != 1 || c->holes.begin()->second != c->size)
-            continue;
-        sceGxmUnmapMemory(c->base);
-        sceKernelFreeMemBlock(c->uid);
-        m_totalBytes -= c->size;
-        m_full = false;
-        m_chunks.erase(m_chunks.begin() + i);
-        logInfo("gxm: %s heap -%u KB, %u of %u KB in use", m_name, c->size / 1024, m_usedBytes / 1024,
-                m_totalBytes / 1024);
-        delete c;
-    }
-}
-
 #ifdef DEV_TOOLS
 namespace
 {
@@ -765,6 +585,19 @@ bool FrameRenderer::init(SceGxmContext* context, SceGxmShaderPatcher* patcher, v
             "ones down to 1 MB for what CDRAM has left, capped at %d MB (texture_heap_mb, 0: no cap)", m_instantFree
             ? "at once when their frames are finished, and finished ones before an allocation fails"
             : "at a frame start after the next frame", m_instantFree ? "on" : "off", heapMb);
+    const int mainMb = std::min(std::max(NFSU_DEV_INT("texture_main_mb", 24), 0), 256);
+    if (mainMb)
+    {
+        m_mainHeap = new GpuHeap("gxm_textures_main", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_PHYCONT_NC_RW, 4 * 1024 * 1024,
+                                 SCE_GXM_MEMORY_ATTRIB_RW, 8 * 1024 * 1024);
+        m_mainHeap->addType(SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW, 8 * 1024 * 1024);
+        m_mainHeap->setLimit(uint32_t(mainMb) * 1024 * 1024);
+        m_mainHeap->setShrink(m_instantFree);
+    }
+    m_carReserve = uint32_t(std::min(std::max(NFSU_DEV_INT("texture_cdram_reserve_mb", 8), 0), 64)) * 1024 * 1024;
+    logInfo("gxm: textures video memory cannot hold go to main memory, up to %d MB (texture_main_mb), else stay in the "
+            "CPU's copy and draw black; free roam's other cars take main memory first under %u MB of video memory "
+            "room (texture_cdram_reserve_mb)", mainMb, unsigned(m_carReserve >> 20));
     m_bufferHeap = new GpuHeap("gxm_buffers", SCE_KERNEL_MEMBLOCK_TYPE_USER_MAIN_NC_RW, 8 * 1024 * 1024,
                                SCE_GXM_MEMORY_ATTRIB_READ);
 
@@ -955,6 +788,7 @@ void FrameRenderer::shutdown()
     if (m_worldHalf)
         sceGxmShaderPatcherUnregisterProgram(m_patcher, m_worldHalf);
     delete m_textureHeap;
+    delete m_mainHeap;
     delete m_bufferHeap;
     delete m_heapLock;
     delete m_uploadDone;
@@ -1089,14 +923,15 @@ void FrameRenderer::destroy(int kind, void* object)
     if (kind == 0)
     {
         Texture* t = static_cast<Texture*>(object);
-        m_textureHeap->free(t->data);
+        m_counts.remove(t->tag, t->pool, t->bytes);
+        freeIn(t->pool, t->data);
         delete t;
     }
     else if (kind == 1)
     {
         Depth* d = static_cast<Depth*>(object);
-        m_textureHeap->free(d->data);
-        m_textureHeap->free(d->stencil);
+        m_counts.remove(texmem::Tag{ texmem::OwnerTarget, -1 }, d->pool, d->bytes);
+        freeIn(d->pool, d->data);
         delete d;
     }
     else
@@ -1126,7 +961,7 @@ void FrameRenderer::release(render::TextureStorage* texture)
     LwLockGuard guard(*m_heapLock);
     if (!m_instantFree)
     {
-        queueRelease(0, t, m_lastIndex + 1, t->bytes);
+        queueRelease(0, t, m_lastIndex + 1, t->pool == texmem::PoolCdram ? t->bytes : 0);
         return;
     }
     // lastUse is 0 for a texture never drawn; the frame being recorded is never finished yet.
@@ -1136,7 +971,7 @@ void FrameRenderer::release(render::TextureStorage* texture)
         ++m_instantFrees;
         return;
     }
-    queueRelease(0, t, t->lastUse.load(std::memory_order_relaxed), t->bytes);
+    queueRelease(0, t, t->lastUse.load(std::memory_order_relaxed), t->pool == texmem::PoolCdram ? t->bytes : 0);
 }
 
 void FrameRenderer::release(render::DepthStorage* depth)
@@ -1145,7 +980,7 @@ void FrameRenderer::release(render::DepthStorage* depth)
         return;
     Depth* d = static_cast<Depth*>(depth);
     LwLockGuard guard(*m_heapLock);
-    const uint32_t bytes = m_textureHeap->sizeOf(d->data) + (d->stencil ? m_textureHeap->sizeOf(d->stencil) : 0);
+    const uint32_t bytes = d->pool == texmem::PoolCdram ? d->bytes : 0;
     if (!m_instantFree)
     {
         queueRelease(1, d, m_lastIndex + 1, bytes);
@@ -1168,22 +1003,64 @@ void FrameRenderer::release(render::BufferStorage* buffer)
     queueRelease(2, buffer, m_lastIndex + 1, 0);
 }
 
-void* FrameRenderer::allocateTexture(uint32_t bytes, uint32_t alignment)
+void* FrameRenderer::allocateIn(const texmem::Pool* pools, uint32_t count, uint32_t bytes, uint32_t alignment,
+                                uint8_t* pool)
+{
+    for (uint32_t i = 0; i < count; ++i)
+    {
+        GpuHeap* heap = pools[i] == texmem::PoolCdram ? m_textureHeap
+                      : pools[i] == texmem::PoolMain ? m_mainHeap : nullptr;
+        if (void* p = heap ? heap->allocate(bytes, alignment, true) : nullptr)
+        {
+            *pool = pools[i];
+            return p;
+        }
+    }
+    return nullptr;
+}
+
+void FrameRenderer::freeIn(uint8_t pool, void* data)
+{
+    if (pool == texmem::PoolHost)
+        ::free(data);
+    else if (pool == texmem::PoolMain)
+        m_mainHeap->free(data);
+    else
+        m_textureHeap->free(data);
+}
+
+void* FrameRenderer::allocateTexture(uint32_t bytes, uint32_t alignment, const texmem::Tag& tag, bool target,
+                                     bool placeholder, uint8_t* pool)
 {
     LwLockGuard guard(*m_heapLock);
-    void* p = m_textureHeap->allocate(bytes, alignment, true);
+    texmem::Pool pools[texmem::Pools];
+    const uint32_t spare = m_textureHeap->totalBytes() - m_textureHeap->usedBytes();
+    const bool car = tag.owner == texmem::OwnerCar && m_mainHeap && spare < m_carReserve;
+    const uint32_t count = texmem::order(tag, target, placeholder, m_mainHeap != nullptr,
+                                         car ? m_textureHeap->room() : 0xffffffffu, m_carReserve, pools);
+    const uint32_t gpu = pools[count - 1] == texmem::PoolHost ? count - 1 : count;
+    void* p = allocateIn(pools, 1, bytes, alignment, pool);
     if (!p && m_instantFree && !m_pending.empty())
     {
         completedFrame();
         freePending();
-        p = m_textureHeap->allocate(bytes, alignment, true);
-        if (!p && waitForPending())
-        {
-            freePending();
-            p = m_textureHeap->allocate(bytes, alignment, true);
-        }
+        p = allocateIn(pools, 1, bytes, alignment, pool);
         if (p)
             ++m_rescued;
+    }
+    if (!p)
+        p = allocateIn(pools + 1, gpu - 1, bytes, alignment, pool);
+    if (!p && m_instantFree && waitForPending())
+    {
+        freePending();
+        p = allocateIn(pools, gpu, bytes, alignment, pool);
+        if (p)
+            ++m_rescued;
+    }
+    if (!p && gpu < count)
+    {
+        p = memalign(256, bytes);
+        *pool = texmem::PoolHost;
     }
     if (!p)
     {
@@ -1191,8 +1068,28 @@ void* FrameRenderer::allocateTexture(uint32_t bytes, uint32_t alignment)
         ++m_textureFailures;
         return nullptr;
     }
+    if (*pool != texmem::PoolCdram)
+        noteFallback(*pool, bytes, tag);
+    if (*pool == texmem::PoolHost)
+        ++m_textureFailures;
     m_peakUsed = std::max(m_peakUsed, m_textureHeap->usedBytes());
     return p;
+}
+
+void FrameRenderer::noteFallback(uint8_t pool, uint32_t bytes, const texmem::Tag& tag)
+{
+    const uint64_t now = ticksUs();
+    if (!m_fallbacks.note(pool, bytes, tag, now))
+        return;
+    const texmem::FallbackLog& f = m_fallbacks;
+    logInfo("gxm: textures outside video memory%s: %u (%u KB, the largest %u KB, %u of free roam's cars, %u with no "
+            "GPU memory: drawn black); now main memory %u of %u KB in %u textures, CPU copies only %u KB in %u; video "
+            "memory %u of %u KB, largest hole %u KB", f.logged ? " in the last minute" : " (first)", f.count,
+            f.bytes / 1024, f.largest / 1024, f.cars, f.host, m_mainHeap ? m_mainHeap->usedBytes() / 1024 : 0,
+            m_mainHeap ? m_mainHeap->totalBytes() / 1024 : 0, m_counts.poolCount[texmem::PoolMain],
+            m_counts.poolBytes[texmem::PoolHost] / 1024, m_counts.poolCount[texmem::PoolHost],
+            m_textureHeap->usedBytes() / 1024, m_textureHeap->totalBytes() / 1024, m_textureHeap->largestHole() / 1024);
+    m_fallbacks.reset(now);
 }
 
 void FrameRenderer::collectTextures()
@@ -1203,6 +1100,8 @@ void FrameRenderer::collectTextures()
     if (waitForPending())
         freePending();
     m_textureHeap->trimEmpty();
+    if (m_mainHeap)
+        m_mainHeap->trimEmpty();
 }
 
 bool FrameRenderer::waitForPending()
@@ -1242,15 +1141,34 @@ TextureMemory FrameRenderer::textureMemory()
     m.peakPendingBytes = std::max(m_peakPending, m.pendingBytes);
     m_peakUsed = m.usedBytes;
     m_peakPending = m.pendingBytes;
+    m.mainTotalBytes = m_mainHeap ? m_mainHeap->totalBytes() : 0;
+    m.mainUsedBytes = m_mainHeap ? m_mainHeap->usedBytes() : 0;
+    m.counts = m_counts;
     return m;
+}
+
+TextureRoom FrameRenderer::textureRoom()
+{
+    TextureRoom r = {};
+    if (!m_heapLock)
+        return r;
+    LwLockGuard guard(*m_heapLock);
+    r.cdram = m_textureHeap->room();
+    r.main = m_mainHeap ? m_mainHeap->room() : 0;
+    return r;
 }
 
 // ---- Resources (game thread) ---------------------------------------------------------------------------------------
 
-render::TextureStorage* FrameRenderer::createTexture(const render::TextureDesc& desc)
+render::TextureStorage* FrameRenderer::createTexture(const render::TextureDesc& desc, const texmem::Tag* owner)
 {
     Texture* t = new Texture();
     t->desc = desc;
+    t->tag = owner ? *owner : texmem::current();
+    if (desc.target)
+        t->tag = texmem::Tag{ texmem::OwnerTarget, -1 };
+    // A cube's placeholder would be sampled through a 2D descriptor.
+    const bool placeholder = !owner && !desc.cube && m_black;
     const SceGxmTextureFormat format = textureFormat(desc.format);
     if (desc.target && !desc.cube)
     {
@@ -1259,7 +1177,7 @@ render::TextureStorage* FrameRenderer::createTexture(const render::TextureDesc& 
         t->stride = strideInPixels * 4;
         t->bytes = t->stride * desc.height;
         t->faceStride = t->bytes;
-        t->data = allocateTexture(t->bytes, 256);
+        t->data = allocateTexture(t->bytes, 256, t->tag, true, false, &t->pool);
         if (!t->data)
         {
             delete t;
@@ -1270,6 +1188,7 @@ render::TextureStorage* FrameRenderer::createTexture(const render::TextureDesc& 
         sceGxmColorSurfaceInit(&t->surfaces[0], SCE_GXM_COLOR_FORMAT_A8R8G8B8, SCE_GXM_COLOR_SURFACE_LINEAR,
                                SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, desc.width,
                                desc.height, strideInPixels, t->data);
+        counted(t);
         return t;
     }
     if (desc.linear && !desc.cube && desc.levels == 1 && !texture::isBlock(desc.format))
@@ -1278,26 +1197,32 @@ render::TextureStorage* FrameRenderer::createTexture(const render::TextureDesc& 
         t->stride = alignUp(desc.width, 8) * texture::unitBytes(desc.format);
         t->bytes = t->stride * desc.height;
         t->faceStride = t->bytes;
-        t->data = allocateTexture(t->bytes, 256);
+        t->data = allocateTexture(t->bytes, 256, t->tag, false, placeholder, &t->pool);
         if (!t->data)
         {
             delete t;
             return nullptr;
         }
-        sceGxmTextureInitLinear(&t->texture, t->data, format, desc.width, desc.height, 1);
+        if (t->pool == texmem::PoolHost)
+            t->texture = m_black->texture;
+        else
+            sceGxmTextureInitLinear(&t->texture, t->data, format, desc.width, desc.height, 1);
+        counted(t);
         return t;
     }
     t->stride = 0;
     t->faceStride = texture::faceStride(desc.format, desc.width, desc.height, desc.levels);
     t->bytes = texture::totalBytes(desc.format, desc.width, desc.height, desc.levels, desc.cube);
-    t->data = allocateTexture(t->bytes, 256);
+    t->data = allocateTexture(t->bytes, 256, t->tag, desc.target, placeholder && !desc.target, &t->pool);
     if (!t->data)
     {
         delete t;
         return nullptr;
     }
     // Cube mip count 0: one level per face; any other count: faces with mips down to 1x1.
-    if (desc.cube)
+    if (t->pool == texmem::PoolHost)
+        t->texture = m_black->texture;
+    else if (desc.cube)
         sceGxmTextureInitCube(&t->texture, t->data, format, desc.width, desc.height, desc.levels > 1 ? desc.levels : 0);
     else
         sceGxmTextureInitSwizzled(&t->texture, t->data, format, desc.width, desc.height, desc.levels);
@@ -1312,7 +1237,14 @@ render::TextureStorage* FrameRenderer::createTexture(const render::TextureDesc& 
                                    SCE_GXM_COLOR_SURFACE_SCALE_NONE, SCE_GXM_OUTPUT_REGISTER_SIZE_32BIT, desc.width,
                                    desc.height, desc.width, static_cast<uint8_t*>(t->data) + face * t->faceStride);
     }
+    counted(t);
     return t;
+}
+
+void FrameRenderer::counted(const Texture* t)
+{
+    LwLockGuard guard(*m_heapLock);
+    m_counts.add(t->tag, t->pool, t->bytes);
 }
 
 void FrameRenderer::writeTexture(render::TextureStorage* storage, uint32_t face, uint32_t level, const void* data,
@@ -1419,7 +1351,10 @@ uint32_t FrameRenderer::queueUpload(Upload* upload)
         m_uploading.push_back(ticket);
         m_firstUploading.store(m_uploading.front(), std::memory_order_relaxed);
     }
-    jobs::post(&runUpload, upload);
+    if (texmem::unshownCar(upload->to->tag))
+        jobs::postCar(&runUpload, upload);
+    else
+        jobs::post(&runUpload, upload);
     return ticket;
 }
 
@@ -1447,7 +1382,12 @@ void FrameRenderer::flushUploads()
         m_firstUploading.store(m_uploading.front(), std::memory_order_relaxed);
     }
     m_batchFirst.store(0xffffffffu, std::memory_order_release);
-    jobs::post(&runUploadBatch, batch);
+    const bool cars = std::all_of(batch->uploads.begin(), batch->uploads.end(),
+                                  [](const Upload* u) { return texmem::unshownCar(u->to->tag); });
+    if (cars)
+        jobs::postCar(&runUploadBatch, batch);
+    else
+        jobs::post(&runUploadBatch, batch);
 }
 
 void FrameRenderer::write(const Upload& u)
@@ -1587,12 +1527,18 @@ render::DepthStorage* FrameRenderer::createDepth(uint32_t width, uint32_t height
     d->height = uint16_t(height);
     // Depth plane only, no stencil plane; msaa keeps a value per sample (2x: twice the rows, 4x: also twice the row).
     const uint32_t bytes = w * h * 4 * samples;
-    d->data = allocateTexture(bytes, SCE_GXM_DEPTHSTENCIL_SURFACE_ALIGNMENT);
+    const texmem::Tag tag{ texmem::OwnerTarget, -1 };
+    d->data = allocateTexture(bytes, SCE_GXM_DEPTHSTENCIL_SURFACE_ALIGNMENT, tag, true, false, &d->pool);
     d->stencil = nullptr;
     if (!d->data)
     {
         delete d;
         return nullptr;
+    }
+    d->bytes = bytes;
+    {
+        LwLockGuard guard(*m_heapLock);
+        m_counts.add(tag, d->pool, bytes);
     }
     sceGxmDepthStencilSurfaceInit(&d->surface, SCE_GXM_DEPTH_STENCIL_FORMAT_DF32M, SCE_GXM_DEPTH_STENCIL_SURFACE_TILED,
                                   w, d->data, nullptr);
@@ -2048,7 +1994,7 @@ SceGxmTexture FrameRenderer::samplerTexture(Recorder& r, const render::DrawState
 
 SceGxmTexture FrameRenderer::buildTexture(const render::DrawState& s, uint32_t i) const
 {
-    const Texture* t = !s.textures[i] ? m_black
+    const Texture* t = !s.textures[i] || s.textures[i]->pool == texmem::PoolHost ? m_black
                      : s.textures[i] == m_backSentinel ? &m_backBuffer : static_cast<const Texture*>(s.textures[i]);
     SceGxmTexture texture = t->texture;
     const render::Sampler& sm = s.samplers[i];

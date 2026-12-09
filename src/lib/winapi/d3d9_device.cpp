@@ -12,7 +12,9 @@
 #include <platform/gxm.h>
 #include <platform/log.h>
 #include <platform/limiter.h>
+#include <platform/overlay.h>
 #include <platform/perf.h>
+#include <platform/time.h>
 #include <algorithm>
 #include <type_traits>
 #include <atomic>
@@ -334,7 +336,7 @@ render::Frame* Device::frame(WinApplication* app, x86::CPU& cpu)
         if (bridge::onQueueThread())
             pf::fatal("d3d9: the queue thread would open a frame");
         const bool limited = pf::limiter::on();
-        const bool timed = pf::perf::timed() || limited;
+        const bool timed = pf::perf::timed() || limited || bridge::g_frameWaitOn;
         const uint32_t start = timed ? pf::perf::now() : 0;
         if (limited)
             pf::limiter::gameFrame();
@@ -351,6 +353,9 @@ render::Frame* Device::frame(WinApplication* app, x86::CPU& cpu)
         if (timed)
         {
             const uint32_t waited = pf::perf::now() - start;
+            bridge::g_frameWaitUs += waited;
+            if (bridge::g_frameWaitOn)
+                bridge::g_frameStartUs = pf::ticksUs();
             pf::perf::event(pf::perf::EventSlotWaitUs, waited);
             pf::perf::add(pf::perf::SlotWait, waited);
             if (limited)
@@ -443,9 +448,34 @@ void Device::forgetDepth(Surface* surface)
     }
 }
 
+#ifdef DEV_SETTINGS
+// The overlay's draw, after the frame's last one.
+void Device::recordOverlay(const render::OverlaySource* source)
+{
+    if (m_frameFull || !m_ctx.stream || m_ctx.segment || !source->wanted())
+        return;
+    const uint32_t width = m_params.BackBufferWidth, height = m_params.BackBufferHeight;
+    render::Frame& f = *m_frame;
+    render::Target target = {};
+    if (m_sceneOpen && f.sceneCount && !f.scenes[f.sceneCount - 1].target.color)
+        target.depth = f.scenes[f.sceneCount - 1].target.depth;
+    uint16_t viewport;
+    if (!scene(target, uint16_t(width), uint16_t(height))
+        || !viewportIndex(f, render::Viewport{ 0, 0, float(width), float(height), 0.0f, 1.0f }, &viewport))
+        return;
+    if (m_drawCount < f.drawCapacity && source->draw(f, width, height, viewport, &f.draws[m_drawCount]))
+        recordDrawCall();
+}
+#endif
+
 // Hands the recorded frame to the device.
 void Device::submit()
 {
+#ifdef DEV_SETTINGS
+    for (const render::OverlaySource* source : { render::g_overlaySource, render::g_coverSource })
+        if (source)
+            recordOverlay(source);
+#endif
     s_recorded += m_drawCount;
     m_frame->drawCount = m_drawCount;
     if (m_frame->sceneCount)

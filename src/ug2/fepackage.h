@@ -94,6 +94,10 @@ public:
     int trackCount(size_t object, uint32_t script) const;
     // Alpha of the first colour key of the object's script, -1 when it has none.
     int32_t colourStartAlpha(size_t object, uint32_t script) const;
+    // The script's first position key, else the data's position.
+    bool position(size_t object, uint32_t script, float* x, float* y) const;
+    // Moves the data position and scripts' first position keys.
+    int movePosition(size_t object, float dx, float dy);
     // End of the script's position track: base plus last key.
     bool scriptEndPosition(size_t object, uint32_t script, float* x, float* y) const;
     // Messages the object responds to (MsgR), and copying another object's responses onto it.

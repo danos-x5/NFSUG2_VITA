@@ -5,6 +5,7 @@
 // table, and the Direct3D frames of platform/render.h. Everything in this header is platform neutral.
 
 #include <platform/render.h>
+#include <platform/texmem.h>
 #include <cstdint>
 
 namespace pf { namespace gxm {
@@ -27,6 +28,14 @@ struct TextureMemory
     uint32_t    instantFrees, queuedFrees;      // releases freed at once / queued
     uint32_t    rescued;                        // allocations that worked after freeing or waiting
     uint32_t    peakUsedBytes, peakPendingBytes;    // since the previous textureMemory call
+    uint32_t    mainTotalBytes, mainUsedBytes;      // the main memory heap (textures video memory could not hold)
+    texmem::Counts counts;                          // live textures by owner, car slot and pool
+};
+
+// Bytes a texture could still have: video memory, and main memory mapped for the GPU.
+struct TextureRoom
+{
+    uint32_t    cdram, main;
 };
 
 struct Rect
@@ -73,6 +82,8 @@ public:
     uint32_t textureBytesInUse() const;
     // Any thread; starts the next peak interval.
     TextureMemory textureMemory();
+    // Any thread; asks the system for its free memory.
+    TextureRoom textureRoom();
     // Game thread: frees the released textures the GPU is done with, after at most 100 ms for frames in flight,
     // and gives the heap's empty chunks back.
     void collectTextures();
@@ -84,7 +95,7 @@ public:
 
     // Null when out of memory. Target textures are rendered to and sampled; the others are written by
     // writeTexture. Contents start undefined.
-    render::TextureStorage* createTexture(const render::TextureDesc& desc);
+    render::TextureStorage* createTexture(const render::TextureDesc& desc, const texmem::Tag* owner = nullptr);
     // One level of one face (0 unless a cube) in the Direct3D layout (rows of pitch bytes), to or from the
     // texture. Writing a busy texture changes what frames in flight show.
     void writeTexture(render::TextureStorage* texture, uint32_t face, uint32_t level, const void* data,

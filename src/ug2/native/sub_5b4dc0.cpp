@@ -2,6 +2,12 @@
 
 #include "unlimiter_guest.h"
 #include "../mods_runtime.h"
+#include <native/physics_ahead.h>
+#include <platform/switches.h>
+
+#ifdef DEV_TOOLS
+#include <platform/log.h>
+#endif
 
 namespace ug2
 {
@@ -44,9 +50,7 @@ bool tireOffsets(win32::WinApplication* app, x86::CPU& cpu, reg32 physics, float
     return !(quarter && rc::ld8(ride + 2104 + 24) == 1 && !read(quarter, "REAR_TIRE_OFFSET", rear));
 }
 
-}
-
-void sub_5b4dc0(win32::WinApplication* app, x86::CPU& cpu)
+void original(win32::WinApplication* app, x86::CPU& cpu)
 {
     const reg32 physics = cpu.ecx, type = rc::ld32(physics);
     if (!modrt::unlExtraCustomization || type == 0xffffffff)
@@ -78,6 +82,115 @@ void sub_5b4dc0(win32::WinApplication* app, x86::CPU& cpu)
     sub_5b4dc0_guest(app, cpu);
     for (int k = 0; k < 8; ++k)
         rc::st32(info + 4 * reg32(Index[k]), saved[k]);
+}
+
+namespace ahead = physics_ahead;
+
+// Cars' thread: records the call on the copy.
+void record(win32::WinApplication* app, x86::CPU& cpu, ahead::Recorder& r)
+{
+    ahead::Plan& p = *r.plan;
+    if (p.n >= ahead::Plan::Calls || modrt::unlExtraCustomization)
+    {
+        r.failed = true;
+        original(app, cpu);
+        return;
+    }
+    ahead::Call& c = p.calls[p.n];
+    const reg32 ride = cpu.ecx - 0x10;
+    c.mode = argument(cpu, 0);
+    c.a = argument(cpu, 1);
+    c.b = argument(cpu, 2);
+    ahead::copyMoved(r, c.in, ride);
+    const uint32_t curves = ahead::curves();
+    ahead::scratchBelow() = false;
+    original(app, cpu);
+    ahead::copyMoved(r, c.out, ride);
+    c.curve = ahead::curves() != curves;
+    if (c.curve)
+        memcpy(c.scratch, rc::host(ahead::scratch()), ahead::ScratchSize);
+    if (ahead::scratchBelow())
+        r.failed = true;
+    c.eax = ahead::moved(r, cpu.eax);
+    c.ecx = ahead::moved(r, cpu.ecx);
+    c.edx = ahead::moved(r, cpu.edx);
+    c.depth = cpu.fpu.count;
+    ++p.n;
+}
+
+bool matches(const ahead::Call& c, x86::CPU& cpu, reg32 ride)
+{
+    return argument(cpu, 0) == c.mode && argument(cpu, 1) == c.a && argument(cpu, 2) == c.b &&
+           !memcmp(rc::host(ride), c.in, ahead::Span);
+}
+
+#ifdef DEV_TOOLS
+// free_roam_physics_check: runs in place, compares with the ahead result.
+void compare(win32::WinApplication* app, x86::CPU& cpu, const ahead::Call& c, reg32 ride)
+{
+    static uint32_t s_compared, s_mismatches;
+    original(app, cpu);
+    int first = -1;
+    for (reg32 o = 0; o < ahead::Span && first < 0; ++o)
+        if (rc::ld8(ride + o) != c.out[o])
+            first = int(o);
+    const bool ok = first < 0 && cpu.eax == c.eax && cpu.ecx == c.ecx && cpu.edx == c.edx && cpu.fpu.count == c.depth &&
+                    (!c.curve || !memcmp(rc::host(ahead::Scratch), c.scratch, ahead::ScratchSize));
+    ++s_compared;
+    if (!ok && ++s_mismatches <= 5)
+        pf::logInfo("check physics ahead: mismatch at +0x%x (live %02x, ahead %02x), eax %08x/%08x ecx %08x/%08x edx "
+                    "%08x/%08x depth %u/%u", unsigned(first < 0 ? 0 : first), first < 0 ? 0u : unsigned(rc::ld8(ride + reg32(first))),
+                    first < 0 ? 0u : unsigned(c.out[first]), unsigned(cpu.eax), unsigned(c.eax), unsigned(cpu.ecx),
+                    unsigned(c.ecx), unsigned(cpu.edx), unsigned(c.edx), unsigned(cpu.fpu.count), unsigned(c.depth));
+    if (!ok || s_compared % 20 == 0)
+        pf::logInfo("check physics ahead: %u compared, %u mismatches", unsigned(s_compared), unsigned(s_mismatches));
+}
+#endif
+
+// Game thread: takes the ahead result if its inputs match.
+bool taken(win32::WinApplication* app, x86::CPU& cpu, ahead::Plan& p)
+{
+    const reg32 ride = cpu.ecx - 0x10;
+    if (ride != p.ride || p.next >= p.n)
+        return false;
+    const ahead::Call& c = p.calls[p.next++];
+    if (!matches(c, cpu, ride))
+    {
+        ++p.missed;
+        return false;
+    }
+    ++p.taken;
+#ifdef DEV_TOOLS
+    if (NFSU_DEV_BOOL_CACHED("free_roam_physics_check", false))
+    {
+        compare(app, cpu, c, ride);
+        return true;
+    }
+#endif
+    memcpy(rc::host(ride), c.out, ahead::Span);
+    if (c.curve)
+        memcpy(rc::host(ahead::Scratch), c.scratch, ahead::ScratchSize);
+    cpu.eax = c.eax;
+    cpu.ecx = c.ecx;
+    cpu.edx = c.edx;
+    cpu.fpu.count = c.depth;
+    cpu.esp += 16;
+    return true;
+}
+
+}
+
+void sub_5b4dc0(win32::WinApplication* app, x86::CPU& cpu)
+{
+    if (ahead::Recorder* r = ahead::recorder())
+    {
+        record(app, cpu, *r);
+        return;
+    }
+    if (ahead::Plan* p = ahead::plan())
+        if (taken(app, cpu, *p))
+            return;
+    original(app, cpu);
 }
 
 }

@@ -1,0 +1,57 @@
+# What online needs, for this version. The build compiles it into game.bin and the configurator, and the VPK
+# carries it as app0:online_set.txt. Bump "set" whenever a rule changes: players on different sets cannot meet in the
+# lobby. "min" is the oldest version that plays online with this set (never newer than this build); the release's
+# update manifest publishes both (online_min, online_set).
+#
+# One line per mod setting the port reads:  <mod> | <setting> | <rule>
+#   any   no effect on online: ignored (either value is fine)
+#   on    must be on for online; Enable online capabilities turns it on and installs its files
+#   off   must be off for online; Enable online capabilities turns it off
+#   = N   a number setting must be N for online; Enable online capabilities sets it (a key left out of the
+#         mod's file counts as the mod's vanilla value, or its code default when it has none)
+#
+# Every setting of the Mods tab needs its line: a host test (tests/online.cpp) fails without one.
+# Settings the port does not read (most of ExtraOptions' ini, dropped-in ASI files) have no effect and are not listed.
+
+set 1
+min 0.9.2
+
+Extra Options 5.1.0.1340 | EU Car Content (Gameplay/UnlockRegionalCars)                  | on
+Extra Options 5.1.0.1340 | Minimum Laps (LapControllers/Minimum)                          | any
+Extra Options 5.1.0.1340 | Maximum Laps (LapControllers/Maximum)                          | any
+Extra Options 5.1.0.1340 | Minimum Opponents (OpponentControllers/Minimum)                | any
+Extra Options 5.1.0.1340 | Maximum Opponents (OpponentControllers/Maximum)                | any
+Extra Options 5.1.0.1340 | Lap KO Opponents (OpponentControllers/KOEnabled)               | any
+Extra Options 5.1.0.1340 | Maximum LAN Players (OpponentControllers/MaximumLANPlayers)    | any
+Extra Options 5.1.0.1340 | Maximum Drift Multiplier (Drift/MaximumMultiplier)             | = 5
+Extra Options 5.1.0.1340 | Drift Plus Sign (Drift/PlusSign)                               | any
+Extra Options 5.1.0.1340 | Drift Points as AxB (Drift/ShowWithoutMultiplying)             | any
+Extra Options 5.1.0.1340 | Hide Drift Messages (Drift/HideNiftyDriftMessages)             | any
+Extra Options 5.1.0.1340 | Outrun in Quick Race (Menu/ShowOutrun)                         | any
+Extra Options 5.1.0.1340 | Subtitles (Menu/ShowSubs)                                      | any
+Extra Options 5.1.0.1340 | Special Vinyls (Menu/ShowSpecialVinyls)                        | any
+Extra Options 5.1.0.1340 | Any Track in Any Mode (Menu/AnyTrackInAnyRaceMode)             | any
+Extra Options 5.1.0.1340 | Free Run Track Select (Menu/FreeRunTrackSelect)                | any
+Extra Options 5.1.0.1340 | Outrun Track Select (Menu/OutrunTrackSelect)                   | any
+Extra Options 5.1.0.1340 | Hidden Camera Modes (Gameplay/EnableHiddenCameraModes)         | any
+Extra Options 5.1.0.1340 | Remove Race Barriers (Gameplay/RemoveRaceBarriers)             | off
+Extra Options 5.1.0.1340 | Remove Locked Area Barriers (Gameplay/RemoveLockedAreaBarriers) | off
+Extra Options 5.1.0.1340 | Percent on 1-Lap Races (Gameplay/ShowPercentOn1LapRaces)       | any
+Extra Options 5.1.0.1340 | Starting Cash (Gameplay/StartingCash)                          | any
+Extra Options 5.1.0.1340 | Unlock All Things (Gameplay/UnlockAllThings)                   | any
+Extra Options 5.1.0.1340 | Neon Brightness (Gameplay/NeonBrightness)                      | any
+
+Visual Reputation Remover 1.1 | Visual Rating Removal (NFSU2/RemoveVisualRep)             | any
+
+# Set only by mod packages (Bayview's Best), never on the Mods tab:
+NFSU2 Unlimiter 3.1.1.1337 | Extra Customization (Main/EnableExtraCustomization)          | off
+NFSU2 Unlimiter 3.1.1.1337 | Disappearing Wheels Fix (Fixes/DisappearingWheelsFix)        | any
+NFSU2 Unlimiter 3.1.1.1337 | Cabin Neon Fix (Fixes/CabinNeonFix)                          | any
+NFSU2 Unlimiter 3.1.1.1337 | FNG Fix (Fixes/FNGFix)                                       | any
+
+# Bayview's Best: its cars off for online; Initially Unlocked changes only your own career's unlocks:
+'Bayview's Best' Car Pack 2.0.1 | Initially Unlocked (Unlock/InitiallyUnlocked) | any
+'Bayview's Best' Car Pack 2.0.1 | Lexus GS300 (Cars/GS300)                  | off
+'Bayview's Best' Car Pack 2.0.1 | Honda Civic Si EG6 (Cars/CIVICEG)         | off
+'Bayview's Best' Car Pack 2.0.1 | Infiniti FX45 (Cars/INFIFX45)             | off
+'Bayview's Best' Car Pack 2.0.1 | Chevrolet Corvette C5 (Cars/CORVETTEC5)   | off

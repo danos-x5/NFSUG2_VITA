@@ -743,4 +743,28 @@ void removeThread(int id)
     }
 }
 
+uint32_t codeBase()
+{
+    if (!s_codeSize)
+        findCode();
+    return s_codeLo;
+}
+
+unsigned returnAddresses(uint32_t* out, unsigned max)
+{
+    codeBase();
+    SceKernelThreadInfo info;
+    memset(&info, 0, sizeof(info));
+    info.size = sizeof(info);
+    Snapshot s;
+    memset(&s, 0, sizeof(s));
+    s.sp = uint32_t(reinterpret_cast<uintptr_t>(__builtin_frame_address(0))) & ~3u;
+    if (sceKernelGetThreadInfo(sceKernelGetThreadId(), &info) >= 0)
+        s.info = info;
+    scanStack(s);
+    const unsigned n = std::min(unsigned(s.stackCount), max);
+    memcpy(out, s.stack, n * sizeof(uint32_t));
+    return n;
+}
+
 }}

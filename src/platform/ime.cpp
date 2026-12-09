@@ -34,6 +34,10 @@ std::atomic<bool> s_abort{false};       // requestClose() was called for the cur
 SceWChar16  s_title[MaxTitleLength + 1];
 SceWChar16  s_initialText[MaxTextLength + 1];
 uint32_t    s_maxLength = MaxTextLength;
+#ifdef DEV_SETTINGS
+bool        s_unicode = false;      // requestOpenText
+TextLimits  s_limits;
+#endif
 
 // Render thread, except s_result and s_text which takeResult() reads once the state is StateFinished.
 bool        s_configured = false;
@@ -41,7 +45,7 @@ bool        s_updateFailed = false;
 bool        s_abortSent = false;
 SceWChar16  s_input[MaxTextLength + 1];
 Result      s_result = ResultNone;
-char        s_text[MaxTextLength + 1];
+char        s_text[MaxTextBytes + 1];
 
 void copyText(SceWChar16* target, const char16_t* source, uint32_t maxLength)
 {
@@ -97,6 +101,10 @@ bool start()
     param.supportedLanguages = 0;
     param.languagesForced = SCE_FALSE;
     param.type = SCE_IME_TYPE_BASIC_LATIN;
+#ifdef DEV_SETTINGS
+    if (s_unicode)
+        param.type = SCE_IME_TYPE_DEFAULT;
+#endif
     param.option = 0;
     param.dialogMode = SCE_IME_DIALOG_DIALOG_MODE_WITH_CANCEL;
     param.textBoxMode = SCE_IME_DIALOG_TEXTBOX_MODE_DEFAULT;
@@ -142,6 +150,15 @@ void finish()
         return;
     }
 
+#ifdef DEV_SETTINGS
+    if (s_unicode)
+    {
+        static_assert(sizeof(SceWChar16) == sizeof(char16_t), "UTF-16 units");
+        utf8FromUtf16(reinterpret_cast<const char16_t*>(s_input), s_maxLength, s_limits, s_text, sizeof(s_text));
+        publish(ResultConfirmed);
+        return;
+    }
+#endif
     uint32_t length = 0;
     for (uint32_t i = 0; i < s_maxLength && s_input[i]; ++i)
     {
@@ -159,6 +176,9 @@ bool requestOpen(const char16_t* title, const char16_t* text, uint32_t maxLength
 {
     if (s_state.load(std::memory_order_acquire) != StateIdle)
         return false;
+#ifdef DEV_SETTINGS
+    s_unicode = false;
+#endif
     s_maxLength = maxLength < 1 ? 1 : maxLength > MaxTextLength ? MaxTextLength : maxLength;
     const std::string test = NFSU_DEV_STRING("ime_test", "");
     if (!test.empty())
@@ -174,6 +194,17 @@ bool requestOpen(const char16_t* title, const char16_t* text, uint32_t maxLength
     s_state.store(StateRequested, std::memory_order_release);
     return true;
 }
+
+#ifdef DEV_SETTINGS
+bool requestOpenText(const char16_t* title, const TextLimits& limits)
+{
+    if (s_state.load(std::memory_order_acquire) != StateIdle || !requestOpen(title, u"", limits.characters))
+        return false;
+    s_limits = limits;
+    s_unicode = true;
+    return true;
+}
+#endif
 
 void requestClose()
 {

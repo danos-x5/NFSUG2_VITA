@@ -1,11 +1,14 @@
-// libcurl transfers, from the parked updater: mbedTLS and a bundled CA file on the Vita. Options follow PS Vita
-// Alive's HTTP client (MIT, THIRD_PARTY.md); peers are verified.
+// libcurl transfers for the mod downloads and the updater: mbedTLS and a bundled CA file on the Vita. Options follow
+// PS Vita Alive's HTTP client (MIT, THIRD_PARTY.md); peers are verified.
 
 #include "net.h"
 #include <curl/curl.h>
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
+#include <strings.h>
 #include <sys/socket.h>
 #ifdef __vita__
 #include <psp2/net/net.h>
@@ -152,10 +155,32 @@ Result finish(CURL* curl, CURLcode code, const Transfer& t, const char* errorTex
     return Result::Failed;
 }
 
+// An answer's ETag; a new status line starts over.
+size_t etagHeader(char* data, size_t size, size_t count, void* user)
+{
+    std::string& etag = *static_cast<std::string*>(user);
+    const size_t n = size * count;
+    std::string line(data, n);
+    while (!line.empty() && (line.back() == '\n' || line.back() == '\r'))
+        line.pop_back();
+    if (line.compare(0, 5, "HTTP/") == 0)
+        etag.clear();
+    else if (line.size() > 5 && strncasecmp(line.c_str(), "ETag:", 5) == 0)
+    {
+        size_t at = 5;
+        while (at < line.size() && line[at] == ' ')
+            ++at;
+        etag = line.substr(at);
+    }
+    return n;
+}
+
 }
 
 bool start(const char* caFile, bool plainHttp, std::string* error)
 {
+    static std::mutex lock;
+    std::lock_guard<std::mutex> hold(lock);
     s_caFile = caFile ? caFile : "";
     s_plainHttp = plainHttp;
 #ifdef __vita__
@@ -281,7 +306,7 @@ Result download(const std::string& url, const std::string& path, uint64_t* have,
 }
 
 Result fetch(const std::string& url, size_t limit, const std::atomic<bool>* abort, std::string* text,
-             std::string* error)
+             std::string* error, long timeoutMs)
 {
     Transfer t;
     t.abort = abort;
@@ -295,11 +320,98 @@ Result fetch(const std::string& url, size_t limit, const std::atomic<bool>* abor
         *error = "curl_easy_init failed";
         return Result::Failed;
     }
-    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
-    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min(15000L, timeoutMs));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeoutMs);
     curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, toFile);
     curl_easy_setopt(curl, CURLOPT_WRITEDATA, &t);
     return finish(curl, curl_easy_perform(curl), t, errorText, error);
+}
+
+Result ask(const std::string& url, const std::string& bearer, size_t limit, long timeoutMs, long* status,
+           std::string* text, std::string* error)
+{
+    Transfer t;
+    t.text = text;
+    t.limit = limit;
+    text->clear();
+    *status = 0;
+    char errorText[CURL_ERROR_SIZE];
+    CURL* curl = handle(url, t, errorText);
+    if (!curl)
+    {
+        *error = "curl_easy_init failed";
+        return Result::Failed;
+    }
+    std::string authorization = "Authorization: Bearer " + bearer;
+    curl_slist* headers = curl_slist_append(nullptr, "Accept: application/json");
+    if (!bearer.empty())
+        headers = curl_slist_append(headers, authorization.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min(15000L, timeoutMs));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeoutMs);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, toFile);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &t);
+    const CURLcode code = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, status);
+    const Result result = finish(curl, code, t, errorText, error);
+    curl_slist_free_all(headers);
+    std::fill(authorization.begin(), authorization.end(), '\0');
+    return result;
+}
+
+Result exchange(const std::string& url, const char* method, const std::vector<std::string>& headers,
+                const std::vector<uint8_t>* body, size_t limit, long timeoutMs, const std::atomic<bool>* abort,
+                long* status, std::string* etag, std::string* text, std::string* error)
+{
+    Transfer t;
+    t.abort = abort;
+    t.text = text;
+    t.limit = limit;
+    text->clear();
+    etag->clear();
+    *status = 0;
+    char errorText[CURL_ERROR_SIZE];
+    CURL* curl = handle(url, t, errorText);
+    if (!curl)
+    {
+        *error = "curl_easy_init failed";
+        return Result::Failed;
+    }
+    curl_slist* list = curl_slist_append(nullptr, "Expect:");
+    for (const std::string& h : headers)
+        list = curl_slist_append(list, h.c_str());
+    if (body)
+    {
+        const bool typed = std::any_of(headers.begin(), headers.end(),
+                                       [](const std::string& h) { return strncasecmp(h.c_str(), "Content-Type:", 13) == 0; });
+        if (!typed)
+            list = curl_slist_append(list, "Content-Type: application/octet-stream");
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, curl_off_t(body->size()));
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, body->empty() ? "" : reinterpret_cast<const char*>(body->data()));
+    }
+    else
+        curl_easy_setopt(curl, CURLOPT_HTTPGET, 1L);
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, method);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, list);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 0L);
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, std::min(15000L, timeoutMs));
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, timeoutMs);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, toFile);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &t);
+    curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, etagHeader);
+    curl_easy_setopt(curl, CURLOPT_HEADERDATA, etag);
+    const CURLcode code = curl_easy_perform(curl);
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, status);
+    const Result result = finish(curl, code, t, errorText, error);
+    for (curl_slist* item = list; item; item = item->next)
+        memset(item->data, 0, strlen(item->data));
+    curl_slist_free_all(list);
+    if (result != Result::Ok)
+        *status = 0;
+    return result;
 }
 
 }}}

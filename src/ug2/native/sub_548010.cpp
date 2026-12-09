@@ -2,6 +2,7 @@
 
 #include "../mods_runtime.h"
 #include "../unlimiter.h"
+#include "unlimiter_guest.h"
 #include <native/common.h>
 
 namespace ug2
@@ -24,6 +25,7 @@ typedef void (*Guest)(win32::WinApplication*, x86::CPU&);
 
 bool call(win32::WinApplication* app, x86::CPU& cpu, Guest callee, std::initializer_list<reg32> words)
 {
+    const unl::CalleeSaved kept(cpu);
     const reg32 saved = cpu.esp;
     for (const reg32* w = words.end(); w != words.begin();)
     {
@@ -79,13 +81,7 @@ void sub_548010(win32::WinApplication* app, x86::CPU& cpu)
     if (!call(app, cpu, sub_50b8a0, { package }))
         return;
     const reg32 last = cpu.eax, scroller = menu + 0x4c;
-    cpu.ecx = scroller;
-    const reg32 saved = cpu.esp;
-    cpu.esp -= 4;
-    rc::st32(cpu.esp, last);
-    ::native::callGuest(app, cpu, rc::ld32(rc::ld32(scroller) + 0x20));
-    cpu.esp = saved;
-    if (cpu.terminate)
+    if (!unl::callVirtual(app, cpu, scroller, 0x20, { last }))
         return;
     if (!call(app, cpu, sub_4954e0, { package, 0x5978fc5f }))
         return;

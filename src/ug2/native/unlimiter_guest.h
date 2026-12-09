@@ -13,10 +13,30 @@ namespace ug2 { namespace native { namespace unl {
 typedef x86::reg32 reg32;
 typedef void (*Guest)(win32::WinApplication*, x86::CPU&);
 
+// Keeps ebx, esi, edi, ebp across a guest call: translated callees may leave cpu's copies changed, and code after
+// a native reloads them.
+class CalleeSaved
+{
+public:
+    explicit CalleeSaved(x86::CPU& cpu) : m_cpu(cpu), m_ebx(cpu.ebx), m_esi(cpu.esi), m_edi(cpu.edi), m_ebp(cpu.ebp) {}
+    ~CalleeSaved()
+    {
+        m_cpu.ebx = m_ebx;
+        m_cpu.esi = m_esi;
+        m_cpu.edi = m_edi;
+        m_cpu.ebp = m_ebp;
+    }
+
+private:
+    x86::CPU& m_cpu;
+    const reg32 m_ebx, m_esi, m_edi, m_ebp;
+};
+
 // Guest call with ecx and stack words; false on terminate.
 inline bool call(win32::WinApplication* app, x86::CPU& cpu, Guest callee, std::initializer_list<reg32> words,
                  reg32 self = 0)
 {
+    const CalleeSaved kept(cpu);
     const reg32 saved = cpu.esp;
     for (const reg32* w = words.end(); w != words.begin();)
     {
@@ -34,6 +54,7 @@ inline bool call(win32::WinApplication* app, x86::CPU& cpu, Guest callee, std::i
 inline bool callAt(win32::WinApplication* app, x86::CPU& cpu, reg32 address, std::initializer_list<reg32> words,
                    reg32 self)
 {
+    const CalleeSaved kept(cpu);
     const reg32 saved = cpu.esp;
     for (const reg32* w = words.end(); w != words.begin();)
     {

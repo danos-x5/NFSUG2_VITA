@@ -1,6 +1,7 @@
 // NFSU2 Unlimiter 3.1.1.1337's caves and hooks, called where MOD_SWITCHES (tools/recompiler/games/ug2.py) redirects a call.
 
 #include "../unlimiter.h"
+#include "unlimiter_guest.h"
 #include <native/common.h>
 #include <cstring>
 #include <strings.h>
@@ -37,6 +38,7 @@ const reg32 Garage = 0x838438, GarageCount = 0x83843c;
 // Guest call with stack words; restores esp (callees may not).
 bool call(win32::WinApplication* app, x86::CPU& cpu, Guest callee, std::initializer_list<reg32> words)
 {
+    const unl::CalleeSaved kept(cpu);
     const reg32 saved = cpu.esp;
     for (const reg32* w = words.end(); w != words.begin();)
     {
@@ -108,14 +110,7 @@ bool cloneObjects(win32::WinApplication* app, x86::CPU& cpu, const unlimiter::Mo
     {
         for (int j = 1; i + j <= objects; ++j)
         {
-            cpu.ecx = target;
-            cpu.ip = rc::ld32(rc::ld32(target) + 4);
-            const reg32 saved = cpu.esp;
-            cpu.esp -= 4;
-            rc::st32(cpu.esp, 0);
-            ::native::callGuest(app, cpu, cpu.ip);
-            cpu.esp = saved;
-            if (cpu.terminate)
+            if (!unl::callAt(app, cpu, rc::ld32(rc::ld32(target) + 4), { 0 }, target))
                 return false;
             const reg32 clone = cpu.eax;
             rc::st32(clone + 0x10, stringHash(prefix + std::to_string(i + j)));

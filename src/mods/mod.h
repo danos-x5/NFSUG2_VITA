@@ -129,8 +129,8 @@ struct State
     bool iniFound = false;
     bool unreadable = false;            // the ini exists but cannot be read (pf::readTextFile); the mod is off
     bool keyFound = false;              // the readable ini has the key
-    double value = 0;                   // as the mod reads it, when keyFound; a missing key is vanilla
-    bool on = false;                    // keyFound and the value non-zero
+    double value = 0;                   // as the mod reads it, when keyFound; a missing key is Setting::absent or vanilla
+    bool on = false;                    // that value non-zero, with the key found or an absent value
     bool met = false;                   // modreq::Setting::requirementsMet
     std::string requirements;           // modreq::Setting::requirementsString
 };

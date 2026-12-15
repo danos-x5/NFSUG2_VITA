@@ -132,8 +132,9 @@ State Mod::read(const Feature& feature, const std::string& gameFolder) const
     s.unreadable = kind == pf::TextFile::Unreadable;
     s.keyFound = kind == pf::TextFile::Readable && ini::get(file, setting.section, setting.key, &value);
     // ExtraOptions 5.1.0.1340 every key: deviation (user decision): missing is vanilla, not the code default
-    s.value = s.keyFound ? modreq::parse(setting, value) : 0;
-    s.on = s.keyFound && s.value != 0;
+    const bool absent = kind == pf::TextFile::Readable && !s.keyFound && setting.absent;
+    s.value = s.keyFound ? modreq::parse(setting, value) : absent ? atof(setting.absent) : 0;
+    s.on = (s.keyFound || absent) && s.value != 0;
     return s;
 }
 

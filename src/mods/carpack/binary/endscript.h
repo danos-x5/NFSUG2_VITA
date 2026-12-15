@@ -1,12 +1,18 @@
 // Endscript (MaxHwoy, MIT) subset of the Binary port: Launch, EndScriptParser, EndScriptManager and the commands
-// Bayview's Best 2.0.1 uses, over a Host that owns every file.
+// the car packs use, over a Host that owns every file.
 #pragma once
 #include "keys.h"
 #include <functional>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
-namespace ug2 { namespace bin { namespace end {
+namespace ug2 { namespace bin {
+
+class Database;
+
+namespace end {
 
 // The files of a run; paths relative and '/' separated.
 class Host
@@ -20,6 +26,20 @@ public:
     virtual bool readGame(const std::string& path, Bytes* out, std::string* error) = 0;
     virtual bool gameExists(const std::string& path) = 0;
     virtual bool writeGame(const std::string& path, const Bytes& data, std::string* error) = 0;
+    // Database loads and saves; a host may move the bytes.
+    virtual bool loadGame(const std::string& path, Bytes* out, std::string* error)
+    {
+        return readGame(path, out, error);
+    }
+    virtual bool saveGame(const std::string& path, Bytes&& data, std::string* error)
+    {
+        return writeGame(path, data, error);
+    }
+    // Databases the host keeps across runs: loaded once, saved by the host.
+    virtual bool keepsDatabases() const { return false; }
+    virtual Database* keptDatabase(const std::string&) { return nullptr; }
+    virtual void keepDatabase(const std::string&, std::unique_ptr<Database>) {}
+    virtual bool keptSaved(const std::string&, Database&, std::string*) { return true; }
     virtual bool copyToGame(const std::string& modPath, const std::string& gamePath, std::string* error) = 0;
     virtual void log(const std::string& line) = 0;
 };
@@ -61,7 +81,11 @@ struct Options
     std::function<int(const std::string& description, const std::vector<std::string>& options)> combobox;
     std::function<int(const std::string& description)> checkbox;  // 1 enabled, 0 disabled, -1 refused
     std::function<bool(const std::string& step, std::string* error)> check;  // before commands and saves; false fails
+    std::function<bool(const std::string& key, const Bytes& value, std::string*)> claim;  // what a command sets
     std::function<void(float fraction, const std::string& text)> progress;
+    std::vector<std::string> after; // the port's own commands, run after the script, before Save
+    std::function<std::string(const std::string& car)> careerPartner;  // the port's career pairing, else empty
+    std::map<std::string, std::string>* copies = nullptr;  // copy_incareer's car to source over runs; null: the run's
 };
 
 // Launch, load, script and Save; false at the first error.

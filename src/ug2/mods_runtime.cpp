@@ -6,11 +6,13 @@
 #include "../mods/extra_options/extra_options.h"
 #include "../mods/no_visual_rep/no_visual_rep.h"
 #include "unlimiter.h"
+#include "image.h"
 #define MINI_CASE_SENSITIVE
 #include "mini/ini.h"
 #include <platform/log.h>
 #include <platform/textfile.h>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
 #include <set>
 
@@ -60,7 +62,9 @@ State state(Feature feature, const std::string& gameFolder)
         s.keyFound = mINI::INIFile(file).read(data) && data.has(f.section) && data.get(f.section).has(f.key);
         if (s.keyFound)
             s.value = modreq::parse(f, data.get(f.section).get(f.key));
-        s.on = s.keyFound && s.value != 0;
+        else if (f.absent)
+            s.value = atof(f.absent);
+        s.on = (s.keyFound || f.absent) && s.value != 0;
     }
     s.met = f.requirementsMet(gameFolder);
     s.requirements = f.requirementsString(gameFolder);
@@ -110,6 +114,11 @@ bool unlFngFix = false, unlExpandPools = false, unlCabinNeon = false, unlWheelsF
 bool unlExtraCustomization = false;
 bool unlNoTireMask = false, unlLodABrakes = false;
 
+
+// The Visual Reputation Remover's guard bytes, novisrep::CallSite and novisrep::RatingFunction.
+NFSU_TEXT_READ(0x557eeb, 1);
+NFSU_TEXT_READ(0x5234c0, 1);
+static_assert(novisrep::CallSite == 0x557eeb && novisrep::RatingFunction == 0x5234c0, "declared guard bytes");
 
 int applyPatches(uint8_t* guestBase)
 {
@@ -311,7 +320,7 @@ std::vector<std::string> readModSettings(const std::string& gameFolder)
         }
         else if (s.on && !s.met)
             pf::logError("mods: %s %s stays off, the settings file says on: %s", f.mod, f.name, s.requirements.c_str());
-        else if (!s.keyFound)
+        else if (!s.keyFound && !f.absent)
             pf::logInfo("mods: %s %s vanilla (%s)", f.mod, f.name,
                         s.iniFound ? "not in the settings file" : "no settings file");
         else if (f.kind == modreq::Kind::Bool)

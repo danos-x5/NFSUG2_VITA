@@ -10,8 +10,9 @@ A fan project that enables you to play your own PC copy of Need For Speed Underg
 ## Requirements
 
 - Need for Speed Underground 2 for PC, installed (your own copy). The whole game folder is needed, about 1.7 GB.
-- The port is only compatible the US Version 1.2 `SPEED2.EXE`, the one with SHA-256
-  `f9dd86c054878ce6276beb07c1fd61874f7a1e4bf1f241b084c65b73e24168a7`. See [Mods](#mods).
+- The port is only tested with the US Version 1.2 `SPEED2.EXE`, the one with SHA-256
+  `f9dd86c054878ce6276beb07c1fd61874f7a1e4bf1f241b084c65b73e24168a7`, and carries what it needs from it. The Vita
+  does not need your `SPEED2.EXE`: a copy in the game folder is not used, whatever its version. See [Mods](#mods).
 - PS Vita with HENkaku / Ensō and [VitaShell](https://github.com/TheOfficialFloW/VitaShell)
 - About 2.5 GB free on the memory card
 - Only if you build the VPK yourself instead of downloading it: a Mac with Apple silicon or an x86-64 Windows PC
@@ -28,9 +29,10 @@ The port sets the Vita's CPU and GPU clocks itself, so the game runs without an 
 1. Download `NFSU2VITA.vpk` from the [Releases](../../releases) page. You can also build it yourself from your game
    folder (see [Build](#build)).
 2. Copy `NFSU2VITA.vpk` to the Vita and install it with VitaShell.
-3. On your computer, open the game folder (the one with `SPEED2.EXE`) and copy **everything inside it**, every file
-   and folder including `MOVIES`, to `ux0:data/NeedForSpeedUnderground2/` (VitaShell's FTP or USB mode works).
-   `SPEED2.EXE` must end up at `ux0:data/NeedForSpeedUnderground2/SPEED2.EXE`, not in a subfolder.
+3. On your computer, open the game folder (the one with `GLOBAL`, `CARS` and `TRACKS`) and copy **everything inside
+   it**, every file and folder including `MOVIES`, to `ux0:data/NeedForSpeedUnderground2/` (VitaShell's FTP or USB
+   mode works). `GLOBAL` must end up at `ux0:data/NeedForSpeedUnderground2/GLOBAL`, not in a subfolder.
+   `SPEED2.EXE` is not needed on the Vita; copying it does no harm.
    The shorter `ux0:data/NFSU2/` works too; it is used only when `ux0:data/NeedForSpeedUnderground2/` does not exist.
    The paths below are for the long name.
 4. Start the game from the home screen.
@@ -123,15 +125,23 @@ The settings files are under the game folder, `ux0:data/NeedForSpeedUnderground2
 | ExtraOptions 5.1.0.1340 by ExOpts Team: EU Car Content | `scripts/NFSU2ExtraOptionsSettings.ini`, `UnlockRegionalCars = 1` in `[Gameplay]` | `CARS/CORSA` and `CARS/PEUGOT106`, each with `GEOMETRY.BIN`, `TEXTURES.BIN`, `VINYLS.BIN` and `PARTS_ANIMATIONS.bin`, copied from a European PC copy of the game; switching it on offers to download them from MediaFire, via nfsmods.xyz (119 MB free space), or unpacks your own `Regional US and EU Cars.zip` (below) |
 | ExtraOptions 5.1.0.1340 by ExOpts Team: the options below | the same file, `[LapControllers]` `Minimum`, `Maximum`; `[Drift]` `MaximumMultiplier`, `PlusSign`, `ShowWithoutMultiplying`, `HideNiftyDriftMessages`; `[Menu]` `ShowOutrun`, `ShowSubs`, `ShowSpecialVinyls`, `AnyTrackInAnyRaceMode`, `FreeRunTrackSelect`, `OutrunTrackSelect`; `[Gameplay]` `EnableHiddenCameraModes`, `RemoveRaceBarriers`, `RemoveLockedAreaBarriers`, `ShowPercentOn1LapRaces`, `StartingCash`, `UnlockAllThings`, `NeonBrightness` | nothing more |
 | NFSU/NFSU2 Visual Reputation Remover 1.1 by thelink2012: Visual Rating Removal | `scripts/NFSU2VitaNoVisualRep.ini`, `RemoveVisualRep = 1` in `[NFSU2]`; the mod has no settings file, so the port's own | nothing more |
-| Bayview's Best Car Pack 2.0.1 by moses: Lexus GS300, Honda Civic Si (EG6), Infiniti FX45, Chevrolet Corvette (C5), a switch each, and Initially Unlocked for all four (off: each unlocks with its career race, the Civic from the start) | `mods/bayview.ini` (the chosen cars, Initially Unlocked); the launcher installs them into `mods/bayview` on Save | switching the first car on offers to download the pack from MediaFire, via nfsmods.xyz, or unpacks your own `Bayview's_Best_Car_Pack_v2.0.1.zip` (below); NFSU2 Unlimiter's Body Shop icons download in their own step first |
+| Bayview Forever 0.2.9 by Broski280: one switch for the mod (off by default), then Virtual Garage, Endless Career (not used during an online session), Stage 6 Covers, Stage 6 Unique Parts, Racer AI Fixes with Disable Catch-Up, Respawn at Garage and every setting of those six | `scripts/BayviewForever.ini`, the PC mod's own file, plus the port's `Enabled = 1` in `[Vita]`, which the PC ignores. Unlike the other mods, a key the file leaves out takes the mod's shipped value, and Save's new file has the shipped values; nothing runs while `[Vita] Enabled` is off. Its drag steering, wheel, H-shifter, surround and particle fix keys are ignored, and so are its debug, log and test keys | nothing more; it keeps its own data in `BayviewForever/` in the game folder, as on the PC |
+| Bayview's Best Car Pack 2.0.1 by moses: Lexus GS300, Honda Civic Si (EG6), Infiniti FX45, Chevrolet Corvette (C5), a switch each, and Initially Unlocked for all four (off: each unlocks with its career race, the Civic from the start) | `mods/bayview.ini` (the chosen cars, Initially Unlocked); the launcher installs every car pack's chosen cars together into `mods/carpacks` on Save | switching the first car on offers to download the pack from MediaFire, via nfsmods.xyz, or unpacks your own `Bayview's_Best_Car_Pack_v2.0.1.zip` (below); NFSU2 Unlimiter's Body Shop icons download in their own step first |
+| Acura Integra Type-R (DC2) [Add-On] 1.1.5 by NFS2019: the car, and its own Initially Unlocked (off: it unlocks in Stage 4, with the Mitsubishi 3000GT) | `mods/integra_dc2.ini`; installed into `mods/carpacks` with the other car packs | switching the car on offers to download the pack from nfsmods.xyz, or unpacks your own `76164f-Integra_Type-R.rar` (below); Unlimiter's icons first, as above |
+| Honda S2000 (AP1) [Add-On] 2.0.1 by NFS2019: the car, and its own Initially Unlocked (off: it unlocks in Stage 4, with the Mazda RX-8) | `mods/s2000_ap1.ini`; installed into `mods/carpacks` with the other car packs | switching the car on offers to download the pack from nfsmods.xyz, or unpacks your own `a7d7e3-S2K_ap1_v2.0.1.rar` (below); Unlimiter's icons first, as above |
+| Nissan Silvia (S15) [Add-On] 1.0 by Darknes & MatiTheMudkip: the car, and its own Initially Unlocked (off: it unlocks in Stage 3, with the Toyota Supra) | `mods/silvia_s15.ini`; installed into `mods/carpacks` with the other car packs | switching the car on offers to download the pack from nfsmods.xyz, or unpacks your own `420489-Nissan_Silvia_Addon.rar` (below); Unlimiter's icons first, as above |
 
-To install without the launcher's download, put the zip in `mods/downloads/` in the game folder
+To install without the launcher's download, put the zip (or rar) in `mods/downloads/` in the game folder
 (`ux0:data/NeedForSpeedUnderground2/mods/downloads/`, or `ux0:data/NFSU2/mods/downloads/`) and switch the mod on. Make the
 folder yourself; the launcher only reads it and never changes or deletes anything there. The zip must be the MediaFire
 one (nfsmods.xyz's own zips hold only a link), under its exact name, upper or lower case:
 
 - EU Car Content: `Regional US and EU Cars.zip` or `Regional_US_and_EU_Cars.zip` (73 MB; the pack has no version).
 - Bayview's Best Car Pack 2.0.1 by moses: `Bayview's_Best_Car_Pack_v2.0.1.zip` (72 MB).
+- Acura Integra Type-R (DC2) [Add-On] 1.1.5 by NFS2019: `76164f-Integra_Type-R.rar` (40 MB), the file of its nfsmods.xyz page.
+- Honda S2000 (AP1) [Add-On] 2.0.1 by NFS2019: `a7d7e3-S2K_ap1_v2.0.1.rar` (46 MB), the file of its nfsmods.xyz page.
+- Nissan Silvia (S15) [Add-On] 1.0 by Darknes & MatiTheMudkip: `420489-Nissan_Silvia_Addon.rar` (24 MB), the file of its
+  nfsmods.xyz page.
 - NFSU2 Unlimiter 3.1.1.1337 by nlgxzef (its Body Shop icons, for mods that use it): `NFSU2.Unlimiter.v3.3.1.1337.zip`, the GitHub release (1.3 MB).
 
 NFSU2 Unlimiter 3.1.1.1337 by nlgxzef has nothing on the Mods tab: its switches come only from a mod package's
@@ -152,8 +162,8 @@ and a key missing from it leaves the game as it is:
 - `ExpandMemoryPools` in `[Misc]` is not available on the Vita and is ignored. Its doubled pools need about 123 MB more
   than the game's 196 MB memory area.
 
-underground2.net has the first four at 1 in its own file; Bayview's Best's install has `DisappearingWheelsFix` at 0 and
-the other three at 1.
+underground2.net has the first four at 1 in its own file; the car packs' install (Bayview's Best and the three add-on
+cars) has `DisappearingWheelsFix` at 0 and the other three at 1.
 
 ### Settings file
 
@@ -238,16 +248,17 @@ python3 tools/recompiler/generate.py --game ug2 --binaries "<game folder>" --out
 # 2. Effect tables from the same executable
 python3 -I tools/fx/fxtable.py --exe "<game folder>/SPEED2.EXE" --out include/winapi/d3d9_fxtables.h
 
-# 3. Optional: icon and LiveArea images with the game's logo, from your game files
+# 3. Icon and LiveArea images with the game's logo, from your game files
 python3 -I tools/vita/livearea_art.py "<game folder>"
 
-# 4. The VPK
+# 4. The VPK (without step 3, add -DNFSU_PLAIN_ART=ON for the plain images)
 cmake -S . -B build-vita -G Ninja -DCMAKE_BUILD_TYPE=Release -DNFSU_GAME_OPT=-O2
 ninja -C build-vita                                    # -> build-vita/NFSU2VITA.vpk
 ```
 
-- The port has only been tested with the executable named under [Requirements](#requirements). With any other the
-  build prints a warning that it may not work and asks before continuing; see [Mods](#mods).
+- The build puts your `SPEED2.EXE`'s bytes into the game. It has only been tested with the executable named under
+  [Requirements](#requirements); with any other it prints a warning that it may not work and asks before continuing.
+  See [Mods](#mods).
 - The build uses the profile in `pgo/` by default; `pgo/README.md` explains how it was recorded.
 - The icon and LiveArea images in `sce_sys/` are plain. Step 3 makes ones with the game's logo from your own game
   files into `sce_sys/game/`, which the build uses when it is there; run it before `cmake`. See

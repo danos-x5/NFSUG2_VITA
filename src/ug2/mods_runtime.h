@@ -21,8 +21,8 @@ struct State
     bool iniFound = false;
     bool unreadable = false;            // present but not readable text: off
     bool keyFound = false;              // the readable file has the key; without it the key is vanilla
-    double value = 0;                   // as the mod reads it, when keyFound
-    bool on = false;                    // keyFound and the value is non-zero, as Extra Options reads a number
+    double value = 0;                   // as the mod reads it, when keyFound; else Setting::absent when it has one
+    bool on = false;                    // that value non-zero, with the key found or an absent value
     bool met = false;                   // Setting::requirementsMet
     std::string requirements;           // Setting::requirementsString
 };

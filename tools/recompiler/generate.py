@@ -27,15 +27,18 @@ import bootstrap  # noqa: E402
 bootstrap.ensure_capstone()
 import capstone  # noqa: E402
 import bankcode  # noqa: E402
+import textreads  # noqa: E402
 from disasm import analysis, codegen, discover, fpustack, frames, image as pe_image, writer  # noqa: E402
+from disasm.codegen import ctx as codegen_ctx  # noqa: E402
 
 GAME = None                             # the games/<name>.py module chosen with --game
+REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..'))
 
 
 # Names of the generated files: <module>.cpp/.h, <module>.<bucket>.cpp, the layout header and the bank routines.
 def generated_file():
     m = re.escape(GAME.MODULE)
-    return re.compile(r'^%s(\.[0-9a-f]+)?\.(cpp|h)$|^%s_layout\.h$|^%s_bank\.cpp$' % (m, m, m))
+    return re.compile(r'^%s(\.[0-9a-f]+)?\.(cpp|h)$|^%s_layout\.h$|^%s_bank\.cpp$|^%s_image\.cpp$' % (m, m, m, m))
 
 
 class GameModule:
@@ -64,7 +67,8 @@ def check_binary(directory):
     if not os.path.isfile(path):
         sys.exit('missing %s' % path)
     with open(path, 'rb') as f:
-        sha256 = hashlib.sha256(f.read()).hexdigest()
+        data = f.read()
+    sha256 = hashlib.sha256(data).hexdigest()
     if sha256 != GAME.EXE_SHA256:
         print(MODIFIED_WARNING % {'path': path, 'found': sha256, 'expected': GAME.EXE_SHA256}, flush=True)
         if sys.stdin is not None and sys.stdin.isatty():
@@ -77,6 +81,47 @@ def check_binary(directory):
         else:
             print('Continuing with it: there is no terminal to ask on.', flush=True)
     return pe_image.Image(path, getattr(GAME, 'RELOCATION_SECTION', None))
+
+
+def text_read_ranges(discovery, switches, declared):
+    """Code ranges read as data, each non-code read's whole run."""
+    section = discovery.code_section
+    start, end = section.address, section.address + section.raw_size
+    reads = [(t.address, 4 * len(t.targets)) for t in discovery.tables.values()]
+    reads += [(a, n or 1) for a, n in discovery.index_tables.items()]
+    reads += sorted(codegen_ctx.displacements)
+    reads += [s.value[:2] for s in switches.values() if s.value]
+    reads += [(a, n) for a, n, _ in declared]
+    code = lambda a: discovery.map[a - start] in (discover.START, discover.BODY)
+    ranges = []
+    for a, n in reads:
+        if not start <= a < end:
+            continue
+        lo, hi = a, min(a + n, end)
+        if not code(a):
+            while lo > start and not code(lo - 1):
+                lo -= 1
+            while hi < end and not code(hi):
+                hi += 1
+        ranges.append((lo, hi))
+    merged = []
+    for lo, hi in sorted(ranges):
+        if merged and lo <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], hi)
+        else:
+            merged.append([lo, hi])
+    return [(lo, hi - lo) for lo, hi in merged]
+
+
+def checkable_jump_tables(image, discovery):
+    """Jump tables whose file entries are all code addresses."""
+    tables = []
+    for t in sorted(discovery.tables.values(), key=lambda t: t.address):
+        data = image.read(t.address, 4 * len(t.targets))
+        entries = [int.from_bytes(data[i:i + 4], 'little') for i in range(0, len(data), 4)]
+        if all(discovery.code_section.contains(e) for e in entries):
+            tables.append((t.address, len(t.targets)))
+    return tables
 
 
 def apply_patches(image):
@@ -352,12 +397,26 @@ def main():
         sys.exit('calls to addresses that are no function: %s' % ' '.join('0x%x' % a for a in missing[:20]))
     from disasm import emit
     emit.MOD_SWITCHES = mod_switches(image, cs, program)
+    bake = getattr(GAME, 'BAKE_IMAGE', False)
+    try:
+        declared = textreads.declared(os.path.join(REPO, 'src')) if bake else []
+    except ValueError as e:
+        sys.exit(str(e))
     with tempfile.TemporaryDirectory(prefix='nfsugen-') as stage:
-        writer.Writer(module, program, stage).write()
+        out = writer.Writer(module, program, stage, bake_image=bake)
+        out.write()
         if GAME.BANK_LIBRARY_TABLE is not None:
             bankcode.write(args.binaries, image, capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32), stage,
                            GAME.BANK_LIBRARY_TABLE, GAME.BANK_DIR, GAME.MODULE,
                            getattr(GAME, 'BANK_DIRECT_LIBRARY', ()), getattr(GAME, 'BANK_NATIVE_LIBRARY', ()))
+        if bake:
+            out.text_ranges = text_read_ranges(discovery, emit.MOD_SWITCHES, declared)
+            out.jump_tables = checkable_jump_tables(image, discovery)
+            out.declared_reads = declared
+            out.write_layout()
+            out.write_image()
+            print('.text read as data: %d ranges, %d bytes (%d declared C++ reads)'
+                  % (len(out.text_ranges), sum(n for _, n in out.text_ranges), len(declared)))
         sync_output(stage, args.out)
     if args.analysis:
         write_analysis(args.analysis, program, module, discovery)

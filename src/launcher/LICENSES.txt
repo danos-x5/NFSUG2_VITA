@@ -5,9 +5,9 @@ The launcher's mod downloads and installs contain code from the projects below, 
 libraries listed after them. The game (game.bin) contains none of them.
 
 -------------------------------------------------------------------------------
-Nikki and Endscript by MaxHwoy (https://github.com/MaxHwoy/Nikki, https://github.com/SpeedReflect/Endscript)
-Used: ported to C++ for the Bayview's Best installer (launcher/binary/*), reading and writing the game's files as
-Binary 2.8.3 does.
+Nikki and Endscript by MaxHwoy (https://github.com/MaxHwoy/Nikki, https://github.com/SpeedReflect/Endscript), and
+their MIT forks Darius and Endscript by nlgxzef (https://github.com/nlgxzef/Darius, https://github.com/nlgxzef/Endscript)
+Used: ported to C++ for the car packs' installer, reading and writing the game's files as Binarius 2.11.1 does.
 -------------------------------------------------------------------------------
 MIT License
 

@@ -338,6 +338,8 @@ const Setting s_table[] =
     BOOL("save_atomic", Developer, 1, "Write saves to a temporary file and rename.", 0),
     BOOL("file_lazy_seek", Developer, 1, "Seek files only when needed.", 0),
     BOOL("file_handle_cache", Developer, 1, "Keep file handles open.", 0),
+    BOOL("exe_from_file", Developer, 0, "Map SPEED2.EXE from the game folder instead of the copy built into the game.", 0),
+    BOOL("text_guard", Developer, 0, "Host: .text pages with no built-in byte made inaccessible, so a read there crashes.", DT | HOST),
 
 };
 

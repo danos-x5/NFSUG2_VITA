@@ -20,8 +20,10 @@
 #include <vector>
 #ifdef __vita__
 #include <psp2/io/devctl.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #else
+#include <chrono>
 #include <sys/statvfs.h>
 #include <thread>
 #endif
@@ -44,6 +46,22 @@ bool fileSize(const std::string& path, uint64_t* bytes)
         return false;
     *bytes = uint64_t(info.st_size);
     return true;
+}
+
+uint64_t nowMs()
+{
+#ifdef __vita__
+    return sceKernelGetProcessTimeWide() / 1000;
+#else
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+#endif
+}
+
+void logTime(const char* what, const std::string& file, uint64_t since, uint64_t bytes)
+{
+    pf::logInfo("mods: time %s %s: %llu ms, %.1f MB", what, file.c_str(), (unsigned long long)(nowMs() - since),
+                double(bytes) / 1e6);
 }
 
 std::string wholeMegabytes(uint64_t bytes)
@@ -312,11 +330,13 @@ struct ModDownloads::Job
         source = nullptr;
         current = int(index);
         uint64_t have = 0;
+        const uint64_t started = nowMs();
         if (fileSize(path, &have) && have > a.bytes)
         {
             remove(path.c_str());
             have = 0;
         }
+        const uint64_t had = have;
         downloaded = before + have;
         if (have < a.bytes)
         {
@@ -345,8 +365,12 @@ struct ModDownloads::Job
         }
         if (have != a.bytes)
             return fail("The download has the wrong size.", file + ": " + std::to_string(have) + " bytes");
+        logTime("download", file, started, have - had);
         bool readError = false;
-        if (!hashMatches(path, a.sha256, &readError))
+        const uint64_t hashing = nowMs();
+        const bool matches = hashMatches(path, a.sha256, &readError);
+        logTime("check", file, hashing, have);
+        if (!matches)
         {
             if (abort.load())
                 return false;
@@ -376,7 +400,10 @@ struct ModDownloads::Job
                 if (!reach("check " + zip->name()))
                     return false;
                 std::string problem;
-                if (zip->verify(abort, &downloaded, &problem))
+                const uint64_t started = nowMs();
+                const bool verified = zip->verify(abort, &downloaded, &problem);
+                logTime("check", zip->name(), started, downloaded.load() - before);
+                if (verified)
                 {
                     good = zip.get();
                     continue;
@@ -458,14 +485,36 @@ struct ModDownloads::Job
             std::string why;
             if (!reach("unpack " + download.archives[i].fileName()))
                 return false;
+            const uint64_t started = nowMs(), before = unpacked.load();
             if (zips[i] && !zips[i]->extract(entries, abort, &unpacked, &why))
                 return fail(shownZip(*zips[i]) + " " + (zips[i]->changed() ? PlayerZip::Changed : "failed to unpack: " + why));
             if (!zips[i] && !unpack::extract(archives[i], entries, abort, &unpacked, &why))
                 return fail(why, download.archives[i].fileName());
             if (abort.load())
                 return false;
+            logTime("unpack", download.archives[i].fileName(), started, unpacked.load() - before);
         }
+        if (builder)
+            recordChecked();
         return reach("unpacked");
+    }
+
+    // Records the unpacked files as checked by the archive's SHA-256.
+    void recordChecked()
+    {
+        std::vector<overlay::Checked> record;
+        for (const mods::Archive& a : download.archives)
+            for (const mods::FileLocation& file : a.files)
+            {
+                overlay::Checked c;
+                c.path = file.to;
+                c.sha256 = file.sha256;
+                if (!file.sha256.empty() &&
+                    overlay::fileTime(target(file), &c.size, &c.seconds, &c.nanoseconds) && c.size == file.bytes)
+                    record.push_back(c);
+            }
+        if (!overlay::writeChecked(unpackRoot(), record))
+            pf::logError("mods: cannot write %s/%s", unpackRoot().c_str(), overlay::CheckedFile);
     }
 
     bool install()

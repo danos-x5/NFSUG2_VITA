@@ -6,6 +6,8 @@ Addresses are this file's (SHA-256 below); codepdbh/nfsu2-recompiled documents t
 EXE_NAME = 'SPEED2.EXE'
 EXE_SHA256 = 'f9dd86c054878ce6276beb07c1fd61874f7a1e4bf1f241b084c65b73e24168a7'
 MODULE = 'ug2'
+# The executable's headers and sections are built into the game (ug2_image.cpp): no SPEED2.EXE at run time.
+BAKE_IMAGE = True
 
 # The blank-named section: the original base relocation blocks (the directory entry is zeroed). Discovery takes its
 # pointer candidates from them.
@@ -138,6 +140,14 @@ NATIVE_OVERRIDES = [
     0x5b4dc0,
     # Road segment search of the player's controller (thiscall; src/ug2/native/sub_418620.cpp)
     0x418620,
+    # Bayview Forever 0.2.9 Stage 6 (src/ug2/bvf_link.cpp, bvf_garagelink.cpp, bvf_rewardslink.cpp): Endless Career's
+    # event rebuild and race session start; Virtual Garage's car lot replace, menu pads, profile save, car select slot
+    # title; Covers' race result, cover offered, photo taken, photo pay; Unique Parts' outrun result, part granted,
+    # challenge complete
+    0x527d30, 0x532ea0,
+    0x496050, 0x54d4b0, 0x52a450, 0x4b0140,
+    0x54c940, 0x501150, 0x533680, 0x541210,
+    0x541320, 0x521430, 0x5419c0,
 ]
 
 # Calls emitted inline with generate.py --inline-ftol2 (codegen/control.py INLINE): address -> helper.
@@ -335,6 +345,10 @@ MOD_SWITCHES = [
     (0x5f04a4, '803e0000', '803e0000', 'unlimiter::on', 'value'),
     # UICareerCarLot::BuildCarList 0x513C50 (its one caller): more than 46 cars would overflow its 46-byte stack array
     (0x4dfa1c, 'e82f420300', None, 'unlimiter::on', 'call native::unlimiterCarLot eax ecx edx'),
+    # Car lists in unlock order (src/ug2/native/carorder.cpp): the list sort (0x43E650, a comparator that keeps the
+    # order) of the career car lot 0x4DF9C0 and the car select's BuildCarList 0x4E22E0
+    (0x4dfb53, 'e8f8eaf5ff', None, 'carorder::on', 'call native::carOrderLot eax ecx edx'),
+    (0x4e244c, 'e8ffc1f5ff', None, 'carorder::on', 'call native::carOrderSelect eax ecx edx'),
     # NFSU2 Unlimiter 3.1.1.1337 [CarRenderInfo] (src/ug2/native/unlimiter.cpp), always on: the per-car ini's value, the
     # game's by default. HasSunroof 0x60C850 (the mod jumps away at 0x60C854; this is its one caller),
     # ShowTrunkUnderInFE 0x60C8F0 (MakeCALL), RemoveCentreBrakeWithCustomSpoiler 0x60C8A0 (its cave replaces the call
@@ -452,6 +466,34 @@ MOD_SWITCHES = [
     (0x48cd6c, '00400600', '00a00f00', 'modrt::unlExpandPools'),
     (0x48cd91, '00400600', '00a00f00', 'modrt::unlExpandPools'),
     (0x48cda2, '00400600', '00a00f00', 'modrt::unlExpandPools'),
+    # Bayview Forever 0.2.9 (src/ug2/bvf.cpp): Career_OnEnterShop's one call, its features' hooks around it
+    (0x499497, 'e854360b00', None, 'bvf::shopHooked', 'call native::bvfEnterShop eax ecx edx'),
+    # Bayview Forever 0.2.9 [Features] EndlessCareer: Career_OnRaceWon from the race result and 0x541680 (not from
+    # Career_OnEnterShop 0x54CB8B, which the mod leaves alone)
+    (0x54c9a9, 'e8724affff', None, 'bvf::endlessHooks', 'call native::bvfRaceWon eax ecx edx'),
+    (0x5416ea, 'e831fdffff', None, 'bvf::endlessHooks', 'call native::bvfRaceWon eax ecx edx'),
+    # Bayview Forever 0.2.9 [Features] VirtualGarage: the car lot's trade-in question (the dialog call has 78 callers)
+    (0x4edcac, 'e8dfaa0600', None, 'bvf::garageHooks', 'call native::bvfTradeDialog eax ecx edx'),
+    # Bayview Forever 0.2.9 [Features] RaceAI (src/ug2/native/bvf_raceai.cpp): AI_FindCarToBlock 0x414130's calls, the
+    # Block action's "still valid?" 0x41CC40 and the two that start a block (AI_ChooseAction 0x42D0F0, 0x42D6F0)
+    (0x41cc55, 'e8d674ffff', None, 'bvf::blockHooked', 'call native::bvfBlockStillValid eax edx'),
+    (0x42d36a, 'e8c16dfeff', None, 'bvf::blockHooked', 'call native::bvfBlockStart eax edx'),
+    (0x42d96a, 'e8c167feff', None, 'bvf::blockHooked', 'call native::bvfBlockStart eax edx'),
+    # [RaceAI] BlockMinGap: AI_FindCarToBlock's "gap >= 0.0 -> no block" (fcomp [0x7D7D3C]) reads -BlockMinGap at
+    # 0x7E7FD8, zero bytes past .rdata (src/ug2/bvf_game.cpp)
+    (0x4142e0, '3c7d7d00', 'd87f7e00', 'bvf::blockGap'),
+    # [RaceAI] PassClearGap: the Pass action 0x42B940's target entry call, then its "gap <= 0.0" compare reads 0x7E7FDC
+    (0x42b95c, 'e8bf071e00', None, 'bvf::passGap', 'call native::bvfPassFindEntry eax'),
+    (0x42b97f, '3c7d7d00', 'dc7f7e00', 'bvf::passGap'),
+    # [RaceAI] DisableCatchUp: AI_CatchUpRubberBand 0x4084A0, AI_UpdateCatchUpSpeedScale 0x4172D0: mov eax, [Catch Up]
+    # -> xor eax, eax; nop x3 (the test eax, eax after sets the flags again)
+    (0x4084b9, 'a1f8e78900', '31c0909090', 'bvf::catchUpOff'),
+    (0x41757b, 'a1f8e78900', '31c0909090', 'bvf::catchUpOff'),
+    # Bayview Forever 0.2.9 [Features] RespawnAtGarage (src/ug2/native/bvf_respawn.cpp): Career_LoadFromBuffer's one
+    # call (in 0x5344D0) and the pause menu Notify 0x4C2170's two calls of its quit 0x4A7CF0
+    (0x53450f, 'e81c4dffff', None, 'bvf::respawn', 'call native::bvfCareerLoad eax'),
+    (0x4c21f7, 'e8f45afeff', None, 'bvf::respawn', 'call native::bvfQuitToMenu eax ecx edx'),
+    (0x4c2444, 'e8a758feff', None, 'bvf::respawn', 'call native::bvfQuitToMenu eax ecx edx'),
 ]
 
 # Net x87 pushes of functions the depth analysis cannot follow.

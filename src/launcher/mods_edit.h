@@ -28,7 +28,9 @@ bool set(const std::string& file, const char* section, const char* key, const st
 
 // The value that leaves the game as it is (modreq::Setting::vanilla); empty for a key's Vanilla choice.
 std::string vanillaValue(const Feature& mod);
-// A new settings file with every supported key at its vanilla value (an empty one left out), an unsupported one at
+// A new file's value and the Mods tab's reset: modreq::Setting::fresh, else vanilla.
+std::string freshValue(const Feature& mod);
+// A new settings file with every supported key at its fresh value (an empty one left out), an unsupported one at
 // the mod's own value, and key (when given) at value.
 bool writeFresh(const Mod& src, const std::string& file, const char* section, const char* key,
                 const std::string& value);

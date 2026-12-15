@@ -17,7 +17,7 @@ namespace ug2 { namespace launcher {
 class PlayerZip
 {
 public:
-    // A zip with every file's SHA-256 pinned.
+    // A zip or rar with every file's SHA-256 pinned.
     static bool accepts(const mods::Archive& archive);
     // The archive's zips in the player's folder, shown name first.
     static std::vector<std::unique_ptr<PlayerZip>> find(const std::string& gameFolder, const mods::Download& download,

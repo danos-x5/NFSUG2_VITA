@@ -1,0 +1,4 @@
+CAR_SET(silvia_s15, 1)          // raised when the installed bytes change
+MOD(NissanSilvia)
+TAB_SETTING(SilviaCar)
+TAB_SETTING(SilviaUnlocked)

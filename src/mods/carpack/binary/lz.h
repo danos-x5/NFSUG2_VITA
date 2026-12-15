@@ -1,4 +1,5 @@
-// EA block compression of the Binary port: JDLZ and RAWW decode, RAWW encode (Nikki's LZCompressLib stand-in).
+// EA block compression of the Binary port: JDLZ and RAWW decode, RAWW encode (Nikki's LZCompressLib stand-in), and
+// our own JDLZ encoder.
 #pragma once
 #include "bytes.h"
 
@@ -12,5 +13,7 @@ bool packed(const uint8_t* data, size_t size);
 bool unpack(const uint8_t* data, size_t size, Bytes* out);
 // A RAWW block of the bytes.
 Bytes raww(const uint8_t* data, size_t size);
+// A JDLZ block of the bytes (our encoder).
+Bytes jdlz(const uint8_t* data, size_t size);
 
 } }

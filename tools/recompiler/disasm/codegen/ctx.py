@@ -13,6 +13,8 @@ ALL_FLAGS = (1 << len(FLAGS)) - 1
 CPU_FLAGS = FLAGS[:6]
 CPU_FLAG_MASK = sum(FLAG_BIT[f] for f in CPU_FLAGS)
 
+displacements = set()   # (displacement, size) of emitted memory operands; generate.py keeps the .text ones
+
 REGS = ('eax', 'ecx', 'edx', 'ebx', 'esp', 'ebp', 'esi', 'edi')
 REG_BIT = {r: 1 << i for i, r in enumerate(REGS)}
 ALL_REGS = (1 << len(REGS)) - 1
@@ -310,6 +312,8 @@ class Ctx:
             parts.append(index if m.scale == 1 else '%s * %d' % (index, m.scale))
         if m.disp or not parts:
             disp = m.disp & 0xffffffff
+            if not self.record and not m.segment:
+                displacements.add((disp, op.size))
             if parts and disp >= 0x80000000:
                 return '%s - 0x%xu' % (' + '.join(parts), (-disp) & 0xffffffff)
             parts.append('0x%xu' % disp)

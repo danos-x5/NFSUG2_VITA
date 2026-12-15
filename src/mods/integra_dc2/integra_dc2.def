@@ -1,0 +1,4 @@
+CAR_SET(integra_dc2, 1)         // raised when the installed bytes change
+MOD(IntegraTypeR)
+TAB_SETTING(IntegraCar)
+TAB_SETTING(IntegraUnlocked)

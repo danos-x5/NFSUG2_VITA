@@ -1,38 +1,25 @@
 #ifndef MODS_BAYVIEW_H_
 #define MODS_BAYVIEW_H_
 
-// Bayview's Best Car Pack 2.0.1 as the launcher knows it; its switches, the cars and Initially Unlocked, are in
-// mods/bayview.ini.
+// Bayview's Best Car Pack 2.0.1 as the launcher knows it: a car pack of mods/carpacks; its switches, the cars and
+// Initially Unlocked, are in mods/bayview.ini.
 
-#include "../mod.h"
+#include "../carpack/carpack.h"
 
 namespace ug2 { namespace mods {
 
-class BayviewPack : public Mod
+class BayviewPack : public carpack::PackMod
 {
 public:
     BayviewPack();
-    Status status(const std::string& gameFolder, Check check) const override;
-    pf::TextFile settingsFile(const std::string& gameFolder) const override;
-    State read(const Feature& feature, const std::string& gameFolder) const override;
-    std::string notice(const Feature& feature, const std::string& gameFolder) const override;
-    bool met(const Feature& feature, const std::string& gameFolder, const Values& values) const override;
-    bool changed(const std::string& gameFolder, const Values& values) const override;
-    uint64_t buildBytes(const std::string& gameFolder, const Values& values) const override;
-#ifdef NFSU_MOD_DOWNLOAD
-    // bayview_install.cpp:
-    bool ready(const std::string& gameFolder, const Values& values, std::string* error) const override;
-    bool build(const std::string& gameFolder, const Values& values, const Report& progress,
-               const std::atomic<bool>& abort, std::string* error) const override;
-#endif
 };
 
 const char* const BayviewData = "mods/bayview.data";    // the kept, unpacked v2.0.1 archive
-// Car bits of a complete 2.0.1 mods/bayview, on or dormant.
+// Car bits in a complete mods/carpacks of this build.
 int bayviewInstalled(const std::string& gameFolder);
-// Car bits of an install by another installer revision.
+// Car bits of an outdated or pre-carpacks install.
 int bayviewOutdated(const std::string& gameFolder);
-// The installed bits when the chosen cars are those.
+// Car bits while mods/carpacks is on.
 int bayviewOn(const std::string& gameFolder);
 // Every pinned file of the kept data with its size.
 bool bayviewData(const std::string& gameFolder);

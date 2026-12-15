@@ -63,7 +63,9 @@ is in `src/ug2/fonts/OFL.txt`.
 
 The start-up screen's Mods tab quotes each feature's description from its mod's readme, credited to the mod's authors:
 Extra Options' from the NFSU2 Extra Options readme, by the ExOpts Team, and the Visual Reputation Remover's from its
-readme, by thelink2012. Development builds also quote 'Bayview's Best' Car Pack's, by moses.
+readme, by thelink2012, and the car packs' from their nfsmods.xyz pages: 'Bayview's Best' Car Pack's, by moses; Acura
+Integra Type-R (DC2) [Add-On]'s and Honda S2000 (AP1) [Add-On]'s, by NFS2019; Nissan Silvia (S15) [Add-On]'s, by Darknes
+& MatiTheMudkip. Bayview Forever's descriptions are written by the port, not quoted.
 
 ## mINI
 
@@ -96,16 +98,24 @@ none are in the repository or the VPK, and the download pop-ups credit each host
   "Regional US and EU Cars REUP" upload on nfsmods.xyz, through its MediaFire link
   (`Regional US and EU Cars.zip`). Only the two EU cars are installed; its US cars (Civic, RSX) are the US game's own
   and are never written. The pop-up says "Files from MediaFire, via nfsmods.xyz".
-- Development builds only: 'Bayview's Best' Car Pack 2.0.1 by moses ([nfsmods.xyz/mod/5196](https://nfsmods.xyz/mod/5196)),
+- 'Bayview's Best' Car Pack 2.0.1 by moses ([nfsmods.xyz/mod/5196](https://nfsmods.xyz/mod/5196)),
   from its MediaFire link. The pop-up names moses and "MediaFire, via nfsmods.xyz".
+- Acura Integra Type-R (DC2) [Add-On] 1.1.5 by NFS2019 ([nfsmods.xyz/mod/5185](https://nfsmods.xyz/mod/5185)), Honda
+  S2000 (AP1) [Add-On] 2.0.1 by NFS2019 ([nfsmods.xyz/mod/5291](https://nfsmods.xyz/mod/5291)) and Nissan Silvia (S15)
+  [Add-On] 1.0 by Darknes & MatiTheMudkip, model by RedCarDriver, installer template by moses
+  ([nfsmods.xyz/mod/5585](https://nfsmods.xyz/mod/5585)), each its rar from nfsmods.xyz. The pop-up names the authors and
+  "nfsmods.xyz". Their pages ask that the mods go in no mod pack without permission: the launcher downloads each from
+  its page's own link when the player switches it on, and nothing of them is in the repository or the VPK.
 
-## Nikki and Endscript (Binary 2.8.3)
+## Nikki and Endscript (Binarius 2.11.1)
 
-`src/mods/bayview/binary/` is a C++ port of the parts of [Nikki](https://github.com/MaxHwoy/Nikki) and
-[Endscript](https://github.com/SpeedReflect/Endscript) by MaxHwoy (MIT License, at the commits Binary 2.8.3 builds
-with) that load and save Need for Speed Underground 2 files and run a Binary endscript, so the launcher writes the
-bytes Binary 2.8.3 writes. The notice is in `src/launcher/LICENSES.txt`, shipped as `launcher/LICENSES.txt`. Binary
-itself (GPLv3) is not used.
+`src/mods/carpack/binary/` is a C++ port of the parts of [Nikki](https://github.com/MaxHwoy/Nikki) and
+[Endscript](https://github.com/SpeedReflect/Endscript) by MaxHwoy, and of their forks
+[Darius](https://github.com/nlgxzef/Darius) and [Endscript](https://github.com/nlgxzef/Endscript) by nlgxzef (MIT
+License, at the commits Binarius 2.11.1 builds with: Darius 3e030c3, Endscript d8ab37e), that load and save Need for
+Speed Underground 2 files and run a Binary endscript, so the launcher writes the bytes Binarius 2.11.1 writes. The
+notice is in `src/launcher/LICENSES.txt`, shipped as `launcher/LICENSES.txt`. Binary and Binarius themselves (GPLv3)
+are not used, nor Footman (Binarius' compressor, no licence): the port saves the files unpacked.
 
 ## NFSU2 Extra Options
 
@@ -153,6 +163,11 @@ changes to the game's code (`MOD_SWITCHES` and `NATIVE_OVERRIDES` in `tools/reco
 `src/ug2/native/novisrep.cpp`, `src/ug2/native/sub_5234c0.cpp`), reimplemented from its behaviour, and contains none of
 its code. Its settings file is the port's own, as the mod has none. The Mods tab's description is quoted from the mod's
 readme.
+
+## Bayview Forever
+
+The Bayview Forever entry of the Mods tab (`src/mods/bayviewforever/`, `src/ug2/bvf*.cpp`, `src/ug2/native/bvf*.cpp` and its `MOD_SWITCHES` in `tools/recompiler/games/ug2.py`) has behaviour after
+[Bayview Forever](https://github.com/cleone12/nfsug2_bayviewforever) 0.2.9 by Broski280, GPLv3; no code used. The port rebuilds six of its features from their behaviour and the game's own code. It reads that mod's settings file (`scripts/BayviewForever.ini`) with the same sections, keys and shipped values; the Mods tab's texts are the port's own.
 
 ## Need for Speed Underground 2
 

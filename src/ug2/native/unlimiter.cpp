@@ -1,6 +1,7 @@
 // NFSU2 Unlimiter 3.1.1.1337's caves and hooks, called where MOD_SWITCHES (tools/recompiler/games/ug2.py) redirects a call.
 
 #include "../unlimiter.h"
+#include "../image.h"
 #include "unlimiter_guest.h"
 #include <native/common.h>
 #include <cstring>
@@ -240,6 +241,7 @@ void unlimiterMiscStatsLoop(win32::WinApplication*, x86::CPU& cpu)
 }
 
 // Cave at 0x6253ED: the licence plate follows the trunk (replaces the switch on the car type).
+NFSU_TEXT_READ(0x630dbc, 26);
 void unlimiterLinkLicensePlate(win32::WinApplication*, x86::CPU& cpu)
 {
     const reg32 type = cpu.eax;

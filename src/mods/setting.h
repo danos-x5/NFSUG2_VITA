@@ -36,6 +36,10 @@ public:
     const char* vanilla = "0";
     double min = 0, max = 1, step = 1;  // the Mods tab's range
     std::vector<const char*> labels;    // Enum: one per value from min
+    // A mod switched on by its own keys: a new file's value and the Mods tab's reset; null: vanilla.
+    const char* fresh = nullptr;
+    // The value of a key the readable file leaves out; null: vanilla (the key changes nothing).
+    const char* absent = nullptr;
 
     Setting(const char* mod, const char* name, const char* iniPath, const char* section, const char* key)
         : mod(mod), name(name), iniPath(iniPath), section(section), key(key) {}
@@ -68,9 +72,21 @@ SettingId find(const char* iniPath, const char* section, const char* key);
 double parse(const Setting& s, const std::string& text);
 double codeDefault(const Setting& s);
 
-// A car set's installer revision; 0: another mod folder.
-int carSetRevision(const std::string& folder);
-// The file conversion a car set's stamp must record.
+// A car pack of the combined install (CAR_SET in list.def).
+struct CarSet
+{
+    std::string name;                   // mods/<name>.ini holds its chosen cars
+    int revision;                       // its installer's
+};
+// Car packs in install order; host tests may add more.
+const std::vector<CarSet>& carSets();
+// A car pack's installer revision; 0: not a car pack.
+int carSetRevision(const std::string& name);
+#ifdef NFSU_HOST
+// Tests: a synthetic car pack, installed after the listed ones.
+void addCarSet(const std::string& name, int revision);
+#endif
+// The file conversion the combined install's stamp must record.
 std::string carSetConversion();
 
 }}

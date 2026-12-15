@@ -16,6 +16,9 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#ifdef __vita__
+#include <psp2/io/stat.h>
+#endif
 
 namespace ug2 { namespace overlay {
 
@@ -138,29 +141,14 @@ std::string upper(std::string text)
     return text;
 }
 
-// The car set's installer revision; 0: not a car set.
-int carSetRevision(const std::string& folder)
+std::string nameOf(const std::string& folder)
 {
-    return modreq::carSetRevision(folder.substr(folder.rfind('/') + 1));
+    return folder.substr(folder.rfind('/') + 1);
 }
 
-bool isCarSet(const std::string& folder)
+bool isStack(const std::string& folder)
 {
-    return carSetRevision(folder) != 0;
-}
-
-// Another installer revision or file conversion than this build's.
-bool outdatedCarSet(const std::string& folder, const Stamp& stamp)
-{
-    return stamp.revision != carSetRevision(folder) || stamp.convert != modreq::carSetConversion();
-}
-
-std::string joinCars(const Cars& cars)
-{
-    std::string text;
-    for (const std::string& car : cars)
-        text += (text.empty() ? "" : ",") + car;
-    return text.empty() ? "none" : text;
+    return nameOf(folder) == StackFolder;
 }
 
 std::string formatCars(const Cars& cars, bool unlocked)
@@ -181,6 +169,29 @@ bool validCars(const Cars& cars)
     return true;
 }
 
+bool validName(const std::string& name)
+{
+    for (char c : name)
+        if (!isalnum(static_cast<unsigned char>(c)) && c != '_')
+            return false;
+    return !name.empty();
+}
+
+// A comma list of cars; false when empty, "none" or damaged.
+bool parseCars(const std::string& text, Cars* out)
+{
+    Cars cars;
+    for (size_t at = 0; at <= text.size();)
+    {
+        const size_t comma = std::min(text.find(',', at), text.size());
+        if (!cars.insert(text.substr(at, comma - at)).second)
+            return false;
+        at = comma + 1;
+    }
+    *out = cars;
+    return validCars(cars) && joinCars(cars) == text;
+}
+
 // A damaged file's start, printable.
 std::string shown(const std::string& text)
 {
@@ -190,28 +201,64 @@ std::string shown(const std::string& text)
     return out;
 }
 
-// The chosen cars are the stamped ones, and some.
-bool carsOn(const std::string& folder, const Stamp& stamp, std::string* why, bool* bad)
+// Why the stamp is outdated; empty when current.
+std::string outdatedWhy(const Stamp& stamp)
 {
-    Cars chosen;
-    std::string text;
-    bool wrong = !readCars(folder, &chosen, &text);
-    const Cars installed = stampCars(stamp);
-    if (!wrong && chosen.empty())
-        text = "no car is chosen (" + folder + CarsSuffix + ")";
-    else if (outdatedCarSet(folder, stamp))
+    if (stamp.revision != StackRevision)
+        return "installed by another installer revision (" + std::to_string(stamp.revision) + ", this build's is " +
+               std::to_string(StackRevision) + ")";
+    if (stamp.convert != modreq::carSetConversion())
+        return "installed with another file conversion (\"" + stamp.convert + "\", this build's is \"" +
+               modreq::carSetConversion() + "\")";
+    if (stamp.packs.empty())
+        return "the install lists no car pack";
+    for (const StampPack& pack : stamp.packs)
     {
-        text = (stamp.revision != carSetRevision(folder)
-                    ? "installed by another installer revision (" + std::to_string(stamp.revision) + ", this build's is " +
-                          std::to_string(carSetRevision(folder)) + ")"
-                    : "installed with another file conversion (\"" + stamp.convert + "\", this build's is \"" +
-                          modreq::carSetConversion() + "\")") +
-               "; Save with a car on rebuilds it" + (text.empty() ? "" : "; " + text);
+        const int revision = modreq::carSetRevision(pack.name);
+        if (!revision)
+            return pack.name + " is not a car pack of this build";
+        if (pack.revision != revision)
+            return pack.name + " was installed by another installer revision (" + std::to_string(pack.revision) +
+                   ", this build's is " + std::to_string(revision) + ")";
+    }
+    return std::string();
+}
+
+// Each pack's chosen cars are its stamped ones, some chosen.
+bool packsOn(const std::string& folder, const Stamp& stamp, std::string* why, bool* bad)
+{
+    const std::string mods = folder.substr(0, folder.rfind('/'));
+    std::string damaged, differ, text;
+    bool any = false;
+    for (const modreq::CarSet& set : modreq::carSets())
+    {
+        const std::string base = mods + "/" + set.name;
+        const Cars stamped = packCars(stamp, set.name);
+        if (stamped.empty() && !exists(base + CarsSuffix))
+            continue;
+        Cars chosen;
+        std::string fault;
+        if (!readCars(base, &chosen, &fault))
+        {
+            damaged = damaged.empty() ? fault : damaged;
+            continue;
+        }
+        any = any || !chosen.empty();
+        if (chosen != stamped && differ.empty())
+            differ = "the chosen cars of " + set.name + " (" + joinCars(chosen) + ") are not the installed ones (" +
+                     joinCars(stamped) + ")";
+    }
+    bool wrong = !damaged.empty();
+    text = wrong ? damaged : any ? std::string() : "no car is chosen (" + mods + "/<pack>" + CarsSuffix + ")";
+    const std::string old = outdatedWhy(stamp);
+    if ((wrong || any) && !old.empty())
+    {
+        text = old + "; Save with a car on rebuilds it" + (text.empty() ? "" : "; " + text);
         wrong = true;
     }
-    else if (!wrong && chosen != installed)
+    else if (!wrong && any && !differ.empty())
     {
-        text = "the chosen cars (" + joinCars(chosen) + ") are not the installed ones (" + joinCars(installed) + ")";
+        text = differ;
         wrong = true;
     }
     if (why)
@@ -293,11 +340,34 @@ bool parseStamp(const std::string& text, Stamp* out, std::string* error)
                 return fail(error, number, "expected \"revision <number>\"");
             stamp.revision = int(revision);
         }
-        else if (word == "convert" && stamp.files.empty() && stamp.convert.empty())
+        else if (word == "convert" && stamp.files.empty() && stamp.packs.empty() && stamp.convert.empty())
         {
             if (rest.empty())
                 return fail(error, number, "expected \"convert <conversion>\"");
             stamp.convert = rest;
+        }
+        else if (word == "pack" && stamp.files.empty())
+        {
+            StampPack pack;
+            std::vector<std::string> parts;
+            for (size_t at = 0; at <= rest.size();)
+            {
+                const size_t gap = std::min(rest.find(' ', at), rest.size());
+                parts.push_back(rest.substr(at, gap - at));
+                at = gap + 1;
+            }
+            uint64_t revision = 0;
+            if (parts.size() != 5 || !validName(parts[0]) || parts[1].empty() || !parseSize(parts[2], &revision) ||
+                revision == 0 || revision > 999999 || !validZip(parts[3]) || !parseCars(parts[4], &pack.cars))
+                return fail(error, number, "expected \"pack <name> <version> <revision> <zip> <cars>\"");
+            for (const StampPack& other : stamp.packs)
+                if (other.name == parts[0])
+                    return fail(error, number, "pack " + parts[0] + " is listed twice");
+            pack.name = parts[0];
+            pack.version = parts[1];
+            pack.revision = int(revision);
+            pack.zip = parts[3];
+            stamp.packs.push_back(pack);
         }
         else
         {
@@ -325,6 +395,9 @@ std::string formatStamp(const Stamp& stamp)
         text += "revision " + std::to_string(stamp.revision) + "\n";
     if (!stamp.convert.empty())
         text += "convert " + stamp.convert + "\n";
+    for (const StampPack& pack : stamp.packs)
+        text += "pack " + pack.name + " " + pack.version + " " + std::to_string(pack.revision) + " " + pack.zip + " " +
+                joinCars(pack.cars) + "\n";
     for (const StampEntry& entry : stamp.files)
         text += "file " + entry.path + " " + std::to_string(entry.size) + "\n";
     return text;
@@ -352,7 +425,88 @@ bool writeStamp(const std::string& folder, const Stamp& stamp)
 
 bool portFile(const std::string& path)
 {
-    return strcasecmp(path.c_str(), SwitchFile) == 0 || strcasecmp(path.c_str(), StampFile) == 0;
+    for (const char* name : { SwitchFile, StampFile, ReuseFile, CheckedFile, StackFile })
+        if (strcasecmp(path.c_str(), name) == 0)
+            return true;
+    return false;
+}
+
+bool fileTime(const std::string& path, uint64_t* size, int64_t* seconds, int64_t* nanoseconds)
+{
+#ifdef __vita__
+    SceIoStat info;
+    if (sceIoGetstat(path.c_str(), &info) < 0 || !SCE_S_ISREG(info.st_mode))
+        return false;
+    const SceDateTime& t = info.st_mtime;
+    *size = uint64_t(info.st_size);
+    *seconds = ((((int64_t(t.year) * 12 + t.month) * 31 + t.day) * 24 + t.hour) * 60 + t.minute) * 60 + t.second;
+    *nanoseconds = int64_t(t.microsecond) * 1000;
+#else
+    struct stat info;
+    if (stat(path.c_str(), &info) != 0 || !S_ISREG(info.st_mode))
+        return false;
+    *size = uint64_t(info.st_size);
+    *seconds = int64_t(info.st_mtime);
+#ifdef __APPLE__
+    *nanoseconds = int64_t(info.st_mtimespec.tv_nsec);
+#else
+    *nanoseconds = int64_t(info.st_mtim.tv_nsec);
+#endif
+#endif
+    return true;
+}
+
+std::vector<Checked> readChecked(const std::string& folder)
+{
+    std::string text;
+    std::vector<Checked> out;
+    if (!readAll(folder + "/" + CheckedFile, &text) || text.compare(0, 10, "checked 1\n") != 0)
+        return out;
+    for (size_t at = 10; at < text.size();)
+    {
+        const size_t end = text.find('\n', at);
+        if (end == std::string::npos)
+            return std::vector<Checked>();
+        Checked c;
+        char sha[65] = {};
+        unsigned long long size = 0;
+        long long seconds = 0, nanoseconds = 0;
+        int used = 0;
+        const std::string line = text.substr(at, end - at);
+        if (sscanf(line.c_str(), "%llu %lld %lld %64s %n", &size, &seconds, &nanoseconds, sha, &used) != 4 ||
+            used <= 0 || size_t(used) >= line.size() || strlen(sha) != 64)
+            return std::vector<Checked>();
+        c.size = size;
+        c.seconds = seconds;
+        c.nanoseconds = nanoseconds;
+        c.sha256 = sha;
+        c.path = line.substr(size_t(used));
+        out.push_back(c);
+        at = end + 1;
+    }
+    return out;
+}
+
+bool writeChecked(const std::string& folder, const std::vector<Checked>& files)
+{
+    std::string text = "checked 1\n";
+    for (const Checked& c : files)
+        text += std::to_string(c.size) + " " + std::to_string(c.seconds) + " " + std::to_string(c.nanoseconds) + " " +
+                c.sha256 + " " + c.path + "\n";
+    return writeAll(folder + "/" + CheckedFile, text);
+}
+
+bool stillChecked(const std::vector<Checked>& record, const std::string& folder, const std::string& path,
+                  uint64_t size, const std::string& sha256)
+{
+    uint64_t now = 0;
+    int64_t seconds = 0, nanoseconds = 0;
+    if (!fileTime(folder + "/" + path, &now, &seconds, &nanoseconds) || now != size)
+        return false;
+    for (const Checked& c : record)
+        if (c.path == path)
+            return c.size == size && c.sha256 == sha256 && c.seconds == seconds && c.nanoseconds == nanoseconds;
+    return false;
 }
 
 bool verify(const std::string& folder, const Stamp& stamp, std::string* error)
@@ -388,14 +542,19 @@ bool switchOn(const std::string& folder)
 
 bool on(const std::string& folder)
 {
-    if (playerFolder(folder.substr(folder.rfind('/') + 1)))
+    if (playerFolder(nameOf(folder)) || replacedFolder(nameOf(folder)))
         return false;
-    const bool carSet = isCarSet(folder), switchFile = exists(folder + "/" + SwitchFile);
-    if (switchFile && (!carSet || !switchOn(folder)))
-        return !carSet && switchOn(folder);
+    const bool stack = isStack(folder), switchFile = exists(folder + "/" + SwitchFile);
+    if (switchFile && (!stack || !switchOn(folder)))
+        return !stack && switchOn(folder);
     Stamp stamp;
     return readStamp(folder, &stamp, nullptr) && verify(folder, stamp, nullptr) &&
-           (!carSet || carsOn(folder, stamp, nullptr, nullptr));
+           (!stack || packsOn(folder, stamp, nullptr, nullptr));
+}
+
+bool replacedFolder(const std::string& name)
+{
+    return name != StackFolder && modreq::carSetRevision(name) != 0;
 }
 
 Cars stampCars(const Stamp& stamp)
@@ -413,6 +572,22 @@ Cars stampCars(const Stamp& stamp)
             cars.insert(car);
     }
     return cars;
+}
+
+Cars packCars(const Stamp& stamp, const std::string& pack)
+{
+    for (const StampPack& p : stamp.packs)
+        if (p.name == pack)
+            return p.cars;
+    return Cars();
+}
+
+std::string joinCars(const Cars& cars)
+{
+    std::string text;
+    for (const std::string& car : cars)
+        text += (text.empty() ? "" : ",") + car;
+    return text.empty() ? "none" : text;
 }
 
 bool readCars(const std::string& folder, Cars* cars, std::string* why, bool* unlocked)
@@ -510,6 +685,7 @@ Status status(const std::string& gameFolder, const std::string& name)
     }
     const std::string folder = modFolder(gameFolder, name);
     s.present = isFolder(folder);
+    s.replaced = s.present && replacedFolder(name);
     s.leftovers = exists(stagingFolder(gameFolder, name)) || exists(oldFolder(gameFolder, name));
     s.enabled = s.present && (!exists(folder + "/" + SwitchFile) || switchOn(folder));
     std::string why;
@@ -517,6 +693,9 @@ Status status(const std::string& gameFolder, const std::string& name)
     s.complete = s.stamped && verify(folder, s.stamp, &why);
     if (!s.present)
         s.reason = std::string("no ") + ModsFolder + "/" + name + " folder";
+    else if (s.replaced)
+        s.reason = std::string("a car pack's own folder from before ") + ModsFolder + "/" + StackFolder +
+                   "; Save with a car on installs the pack there";
     else if (s.leftovers)
         s.reason = "an install did not finish (" + name + StagingSuffix + " or " + name + OldSuffix + " is there)";
     else if (!s.enabled)
@@ -525,15 +704,17 @@ Status status(const std::string& gameFolder, const std::string& name)
         s.reason = std::string("the install stamp ") + StampFile + " does not parse: " + why;
     else if (!s.complete)
         s.reason = why;
-    else if (isCarSet(folder))
-        carsOn(folder, s.stamp, &s.reason, &s.carsBad);
-    s.carSet = isCarSet(folder);
-    if (s.carSet)
+    else if (isStack(folder))
+        packsOn(folder, s.stamp, &s.reason, &s.carsBad);
+    s.carSet = isStack(folder);
+    for (const StampPack& pack : s.carSet ? s.stamp.packs : std::vector<StampPack>())
     {
         Cars chosen;
-        readCars(folder, &chosen, &why, &s.unlocked);
+        bool unlocked = false;
+        if (readCars(modFolder(gameFolder, pack.name), &chosen, &why, &unlocked) && unlocked)
+            s.unlocked.insert(pack.name);
     }
-    s.outdated = s.complete && isCarSet(folder) && outdatedCarSet(folder, s.stamp);
+    s.outdated = s.complete && isStack(folder) && !outdatedWhy(s.stamp).empty();
     return s;
 }
 
@@ -633,11 +814,66 @@ bool swapIn(const std::string& gameFolder, const std::string& name, std::string*
             *error = "cannot rename " + staging + " (errno " + std::to_string(code) + ")";
         return false;
     }
+    remove((folder + "/" + ReuseFile).c_str());
     if (exists(old) && !removeTree(old))
         pf::logError("overlay: cannot delete %s; it is deleted at the next check", old.c_str());
     pf::logInfo("overlay: %s %s installed (%u files)", name.c_str(), stamp.version.c_str(),
                 unsigned(stamp.files.size()));
     return true;
+}
+
+namespace
+{
+
+std::vector<std::string> reused(const std::string& staging)
+{
+    std::string text;
+    std::vector<std::string> paths;
+    if (!readAll(staging + "/" + ReuseFile, &text))
+        return paths;
+    for (size_t at = 0; at < text.size();)
+    {
+        const size_t end = std::min(text.find('\n', at), text.size());
+        const std::string path = text.substr(at, end - at);
+        if (validPath(path))
+            paths.push_back(path);
+        at = end + 1;
+    }
+    return paths;
+}
+
+bool moveFile(const std::string& from, const std::string& root, const std::string& relative)
+{
+    for (size_t at = relative.find('/'); at != std::string::npos; at = relative.find('/', at + 1))
+        mkdir((root + "/" + relative.substr(0, at)).c_str(), 0777);
+    return rename(from.c_str(), (root + "/" + relative).c_str()) == 0;
+}
+
+}
+
+bool takeReused(const std::string& gameFolder, const std::string& name)
+{
+    const std::string folder = modFolder(gameFolder, name), staging = stagingFolder(gameFolder, name),
+                      old = oldFolder(gameFolder, name);
+    for (const std::string& path : reused(staging))
+    {
+        if (exists(staging + "/" + path))
+            continue;
+        const std::string from = exists(folder + "/" + path) ? folder + "/" + path : old + "/" + path;
+        if (!exists(from) || !moveFile(from, staging, path))
+            return false;
+    }
+    return true;
+}
+
+void returnReused(const std::string& gameFolder, const std::string& name)
+{
+    const std::string folder = modFolder(gameFolder, name), staging = stagingFolder(gameFolder, name);
+    const std::string live = exists(folder) ? folder : oldFolder(gameFolder, name);
+    for (const std::string& path : reused(staging))
+        if (exists(staging + "/" + path) && !exists(live + "/" + path) && !moveFile(staging + "/" + path, live, path))
+            pf::logError("overlay: cannot move %s back to %s", path.c_str(), live.c_str());
+    remove((staging + "/" + ReuseFile).c_str());
 }
 
 bool repair(const std::string& gameFolder, const std::string& name)
@@ -647,9 +883,20 @@ bool repair(const std::string& gameFolder, const std::string& name)
     const std::string folder = modFolder(gameFolder, name), staging = stagingFolder(gameFolder, name),
                       old = oldFolder(gameFolder, name);
     const bool hasStaging = exists(staging), hasOld = exists(old);
+    if (!hasStaging && exists(folder + "/" + ReuseFile))
+        remove((folder + "/" + ReuseFile).c_str());
     if (!hasStaging && !hasOld)
         return true;
     Stamp stamp;
+    if (hasStaging && exists(staging + "/" + ReuseFile))
+    {
+        const bool taken = readStamp(staging, &stamp, nullptr) && takeReused(gameFolder, name) &&
+                           verify(staging, stamp, nullptr);
+        if (!taken)
+            returnReused(gameFolder, name);
+        pf::logInfo("overlay: %s: the files the new install takes from the previous one were %s", name.c_str(),
+                    taken ? "moved in" : "put back");
+    }
     const bool staged = hasStaging && readStamp(staging, &stamp, nullptr) && verify(staging, stamp, nullptr);
     bool ok = true;
     if (staged)

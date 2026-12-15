@@ -74,6 +74,12 @@ def generator_stamp(folder):
         if '__pycache__' not in root:
             files += [os.path.join(root, n) for n in names if n.endswith(('.py', '.txt'))]
     digest = hashlib.sha256(' '.join(CODEGEN_OPTIONS).encode())
+    sys.path.insert(0, os.path.join(HERE, 'recompiler'))
+    import textreads
+    try:
+        digest.update(repr([r[:2] for r in textreads.declared(os.path.join(REPO, 'src'))]).encode())
+    except ValueError as e:
+        sys.exit(str(e))
     for path in sorted(files):
         with open(path, 'rb') as f:
             digest.update(hashlib.sha256(f.read()).digest())

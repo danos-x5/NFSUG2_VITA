@@ -1,0 +1,4 @@
+CAR_SET(s2000_ap1, 1)           // raised when the installed bytes change
+MOD(HondaS2000)
+TAB_SETTING(S2000Car)
+TAB_SETTING(S2000Unlocked)

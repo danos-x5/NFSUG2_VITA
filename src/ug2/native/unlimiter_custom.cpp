@@ -3,6 +3,7 @@
 #include "unlimiter_guest.h"
 #include "unlimiter_icons.h"
 #include "../mods_runtime.h"
+#include "../image.h"
 
 namespace ug2
 {
@@ -324,6 +325,8 @@ void unlimiterCanPaintPart(win32::WinApplication* app, x86::CPU& cpu)
 }
 
 // Cave at 0x50F5BC, GetPaintBrandHashFromCarSlotId's case table dispatch.
+NFSU_TEXT_READ(0x50f61c, 16);
+NFSU_TEXT_READ(0x50f600, 28);
 void unlimiterPaintBrandCase(win32::WinApplication*, x86::CPU& cpu)
 {
     // NFSU2 Unlimiter 3.1.1.1337 [Main] EnableExtraCustomization: PAINT_AUDIO's case byte, 0x50F625 <- 1
@@ -380,6 +383,7 @@ void unlimiterStopBrowsingPaints(win32::WinApplication* app, x86::CPU& cpu)
 }
 
 // Cave at 0x5635FB, NotificationMessage's cannot-paint jump table dispatch.
+NFSU_TEXT_READ(0x563c3c, 4);
 void unlimiterCantPaintCase(win32::WinApplication*, x86::CPU& cpu)
 {
     // NFSU2 Unlimiter 3.1.1.1337 [Main] EnableExtraCustomization: PushCantPaintTrunkDialogText for PAINT_AUDIO
@@ -393,6 +397,8 @@ void unlimiterCantPaintCase(win32::WinApplication*, x86::CPU& cpu)
 }
 
 // Cave at 0x55CD4F, StartBrowsingPaints' arrows case table dispatch.
+NFSU_TEXT_READ(0x55ce80, 10);
+NFSU_TEXT_READ(0x55ce78, 8);
 void unlimiterPaintArrowsCase(win32::WinApplication*, x86::CPU& cpu)
 {
     if (!cpu.flags.cf && !cpu.flags.zf)

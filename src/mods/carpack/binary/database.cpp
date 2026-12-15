@@ -2,6 +2,7 @@
 #include "database.h"
 #include "lz.h"
 #include "padding.h"
+#include "cartypeinfos.h"
 #include <algorithm>
 
 namespace ug2 { namespace bin {
@@ -18,6 +19,7 @@ struct Owned
 const Owned LoadOrder[] = {
     { "STRBlocks", { 0x00039000, 0 } },    { "Materials", { 0x00135200, 0 } },
     { "TPKBlocks", { 0xB3300000, 0x0003BD00 } }, { "CarTypeInfos", { 0x00034600, 0x00034601 } },
+    { "PerformanceConfigs", { PerformanceConfigsId, 0 } },
     { "SunInfos", { 0x00034202, 0 } },     { "Tracks", { 0x00034201, 0 } },
     { "PresetRides", { 0x00030220, 0 } },  { "FNGroups", { 0x00030203, 0x00030210 } },
     { "SlotTypes", { 0x00034607, 0x00034608 } }, { "AcidEffects", { 0x00035020, 0 } },
@@ -58,7 +60,7 @@ bool managed(uint32_t id)
     case 0x42704D67: case 0x00034201: case 0x80034A10: case 0x00034601: case 0x00034202: case 0x00030203:
     case 0x00135200: case 0x00034607: case 0x00039000: case 0xB3300000: case 0x80034602: case 0x00035020:
     case 0x00030210: case 0x00030220: case 0x0003BD00: case 0x00035021: case 0x00034600: case 0x00034609:
-    case 0x00034608:
+    case 0x00034608: case PerformanceConfigsId:
         return true;
     default:
         return false;
@@ -91,8 +93,8 @@ bool walk(const Bytes& file, std::vector<std::pair<size_t, uint32_t>>* blocks, s
 
 }
 
-const char* const Database::Names[13] = {
-    "STRBlocks", "Materials", "TPKBlocks", "CarTypeInfos", "SlotTypes", "DBModelParts", "Tracks",
+const char* const Database::Names[14] = {
+    "STRBlocks", "Materials", "TPKBlocks", "CarTypeInfos", "PerformanceConfigs", "SlotTypes", "DBModelParts", "Tracks",
     "SunInfos", "AcidEmitters", "AcidEffects", "GCareers", "PresetRides", "FNGroups",
 };
 
@@ -118,8 +120,19 @@ const Factory* Registry::find(const std::string& name) const
 Database::Database(Keys& keys, const Registry& registry) : m_keys(keys)
 {
     for (const char* name : Names)
-        if (const Factory* make = registry.find(name))
-            m_managers.push_back({ name, (*make)(keys) });
+    {
+        const Factory* make = registry.find(name);
+        std::unique_ptr<Manager> made = make ? (*make)(keys) : nullptr;
+        if (made)
+            m_managers.push_back({ name, std::move(made) });
+        else if (make && std::string(name) == "PerformanceConfigs")
+            m_managers.push_back({ name, makePerformanceConfigs(
+                [this] {
+                    const Manager* cars = manager("CarTypeInfos");
+                    return cars ? carEntries(*cars) : std::vector<CarEntry>();
+                },
+                [this](const std::string& car) { return setupDonor ? setupDonor(car) : std::string(); }) });
+    }
 }
 
 Manager* Database::manager(const std::string& name) const
@@ -142,7 +155,7 @@ std::vector<size_t> blockOffsets(const Bytes& file, uint32_t id)
     return out;
 }
 
-bool Database::load(const Bytes& file, std::string* error)
+bool Database::load(Bytes file, std::string* error)
 {
     const uint32_t magic = file.size() >= 4 ? get32(file, 0) : 0;
     if (magic == Raww || magic == Jdlz || magic == Huff || magic == Comp || magic == Rfpk || magic == Best)
@@ -154,7 +167,7 @@ bool Database::load(const Bytes& file, std::string* error)
         }
     }
     else
-        m_file = file;
+        m_file = std::move(file);
 
     std::vector<std::pair<size_t, uint32_t>> blocks;
     if (!walk(m_file, &blocks, error))
@@ -191,6 +204,7 @@ bool Database::load(const Bytes& file, std::string* error)
 bool Database::save(Bytes* out, std::string* error)
 {
     Writer w;
+    w.out().reserve(m_file.size() + m_file.size() / 8);
     for (auto& e : m_managers)
         if (!e.second->assemble(w, watermark, error))
             return false;

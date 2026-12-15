@@ -53,12 +53,40 @@ SettingId find(const char* iniPath, const char* section, const char* key)
     return SettingCount;
 }
 
-int carSetRevision(const std::string& folder)
+namespace
 {
-#define CAR_SET(name, revision) if (folder == #name) return revision;
+
+std::vector<CarSet>& carSetList()
+{
+    static std::vector<CarSet> list = {
+#define CAR_SET(name, revision) { #name, revision },
 #include "list.def"
+    };
+    return list;
+}
+
+}
+
+const std::vector<CarSet>& carSets()
+{
+    return carSetList();
+}
+
+int carSetRevision(const std::string& name)
+{
+    for (const CarSet& set : carSetList())
+        if (set.name == name)
+            return set.revision;
     return 0;
 }
+
+#ifdef NFSU_HOST
+void addCarSet(const std::string& name, int revision)
+{
+    if (!carSetRevision(name))
+        carSetList().push_back({ name, revision });
+}
+#endif
 
 double codeDefault(const Setting& s)
 {

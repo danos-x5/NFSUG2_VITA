@@ -183,6 +183,8 @@ if(Python3_Interpreter_FOUND)
   add_custom_target(nfsu_native_check
     COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/recompiler/check_natives.py
             ${CMAKE_SOURCE_DIR}/tools/recompiler/games/ug2.py ${NFSU_GENERATED_DIR}
+    COMMAND ${Python3_EXECUTABLE} -I ${CMAKE_SOURCE_DIR}/tools/recompiler/check_text_reads.py
+            ${CMAKE_SOURCE_DIR}/src ${NFSU_GENERATED_DIR}
     VERBATIM)
   add_dependencies(nfsu_game nfsu_native_check)
 endif()
@@ -233,6 +235,7 @@ target_link_libraries(NFSU2VITA.elf
   SceKernelThreadMgr_stub
   SceSysmem_stub
   SceProcessmgr_stub
+  z
   c
   m
 )
@@ -324,6 +327,10 @@ set(NFSU_ART_DIR "${CMAKE_SOURCE_DIR}/sce_sys")
 if(NOT NFSU_PLAIN_ART AND EXISTS "${NFSU_ART_DIR}/game/icon0.png" AND EXISTS "${NFSU_ART_DIR}/game/livearea/contents/bg.png"
    AND EXISTS "${NFSU_ART_DIR}/game/livearea/contents/startup.png")
   set(NFSU_ART_DIR "${NFSU_ART_DIR}/game")
+elseif(NOT DEFINED NFSU_PLAIN_ART AND NOT DEV_TOOLS AND NOT DEV_SETTINGS)
+  # A release build without the logo art must say so: 0.9.5 to 0.9.7 lost it unnoticed.
+  message(FATAL_ERROR "No logo images in sce_sys/game. Make them with tools/vita/livearea_art.py \"<game folder>\", "
+                      "or configure with -DNFSU_PLAIN_ART=ON for the plain ones.")
 endif()
 message(STATUS "Icon and LiveArea images: ${NFSU_ART_DIR}")
 

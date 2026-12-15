@@ -40,7 +40,8 @@ bool PlayerZip::accepts(const mods::Archive& archive)
         if (file.sha256.size() != 64)
             return false;
     const std::string name = archive.fileName();
-    return name.size() > 4 && strcasecmp(name.c_str() + name.size() - 4, ".zip") == 0;
+    return name.size() > 4 && (strcasecmp(name.c_str() + name.size() - 4, ".zip") == 0 ||
+                               strcasecmp(name.c_str() + name.size() - 4, ".rar") == 0);
 }
 
 std::string PlayerZip::shownFolder(const std::string& gameFolder)

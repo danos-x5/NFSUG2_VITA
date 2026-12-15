@@ -918,6 +918,31 @@ gc::Career* GCareers::career(const std::string& name, std::string* error)
     return nullptr;
 }
 
+bool GCareers::unlockAs(const std::string& car, const std::string& as, std::string* error)
+{
+    std::vector<gc::CarUnlock*> cars, stock;
+    for (gc::Career& c : m_careers)
+        for (gc::CarUnlock& u : c.carUnlocks)
+        {
+            const uint32_t key = binHash(u.name, nullptr);
+            if (key == binHash(car, nullptr))
+                cars.push_back(&u);
+            if (key == binHash(as, nullptr))
+                stock.push_back(&u);
+        }
+    if (cars.size() > stock.size())
+    {
+        *error = "GlobalB has a career unlock of " + car + " without one of " + as;
+        return false;
+    }
+    for (size_t i = 0; i < cars.size(); ++i)
+    {
+        cars[i]->event1 = stock[i]->event1;
+        cars[i]->event2 = stock[i]->event2;
+    }
+    return true;
+}
+
 bool GCareers::copy(const std::string& name, const std::string& root, const std::string& from, const std::string& to,
                     std::string* error)
 {

@@ -1,26 +1,21 @@
 #ifndef LAUNCHER_BAYVIEW_FILES_H_
 #define LAUNCHER_BAYVIEW_FILES_H_
 
-// Pinned files of the Bayview's Best 2.0.1 install: paths, sizes and SHA-256 only, no data. Shared by the installer
-// and the Mods tab's download entry.
+// Pinned files of Bayview's Best 2.0.1: paths, sizes and SHA-256 only, no data. Shared by its pack description and
+// the Mods tab's download entry.
 
+#include "../carpack/carpack.h"
 #include <cstdint>
 #include <vector>
 
 namespace ug2 { namespace bayview {
 
-const char* const Name = "bayview";         // mods/bayview
+const char* const Name = "bayview";         // its CAR_SET: mods/bayview.ini, its mods/carpacks stamp line
 const char* const Version = "2.0.1";
 
 enum Car { Gs300, CivicEg, Fx45, CorvetteC5, CarCount };
 
-struct PinnedFile
-{
-    const char* path;           // mod: relative to the unpacked archive's root; base: to the game folder
-    uint64_t size;
-    const char* sha256;
-    int car;                    // mod files: the Car whose install reads it, -1 for every install
-};
+typedef carpack::PinnedFile PinnedFile;     // car: a Car
 
 // The v2.0.1 archive's files the endscripts can read.
 inline const std::vector<PinnedFile>& modFiles()
@@ -115,28 +110,6 @@ inline uint64_t installBytes(const bool cars[CarCount])
     for (const PinnedFile& f : modFiles())
         total += f.car >= 0 && cars[f.car] ? f.size : 0;
     return total;
-}
-
-// The stock US 1.2 files the install reads.
-inline const std::vector<PinnedFile>& baseFiles()
-{
-    static const std::vector<PinnedFile> files = {
-        { "GLOBAL/GLOBALA.BUN", 145408, "4f4caf5ad736ff724eef86c05fe8d245555c660f4816de470cdf01afd41b1949", -1 },
-        { "GLOBAL/GlobalB.lzc", 5145778, "ad015fdb24e3bfce3aff8bcdfbbef3cb981b524115884a8eed4bf3ce4a2d6e90", -1 },
-        { "FRONTEND/FrontB.lzc", 1750771, "813e8f966ca9af9a5374454199b3a1e57460ff9374a8c3cc7822bfbcd017418e", -1 },
-        { "LANGUAGES/Labels.bin", 141432, "f215305ca795bfac08b4f21631ad0082ed08a4257c1484ed371c11973c79f18c", -1 },
-        { "LANGUAGES/English.bin", 270456, "86cc5bdb5ca051b2fcb01e953fb6216520df5978c521fbeeec0ba3158e9a4448", -1 },
-        { "LANGUAGES/Spanish.bin", 280312, "fbd150a3f6df6e9eacd177f0fdc77489ce7997d1744cce018b8f178d2a0638e7", -1 },
-        { "LANGUAGES/Chinese.bin", 101752, "7815ed19bbe198fe0186d78e0c013b7db211e46565f6204babcc887167a70d40", -1 },
-        { "LANGUAGES/Danish.bin", 268408, "6bdb2dd00125a0bb759b86682e35e1bf960ce2309917fe8e91b7c81702872cd5", -1 },
-        { "LANGUAGES/Dutch.bin", 277240, "872f0c369d68cb1ee537d47bb867c6b3e03187e1fe6c67ebc3dd5fd719c7af85", -1 },
-        { "LANGUAGES/French.bin", 287352, "6734bbd0b3892f1daa39d9adb7d0c6ea489ff26bb33191941e5e40226e6c0c48", -1 },
-        { "LANGUAGES/German.bin", 284024, "df6205476103994b1e9e6e3b3d9fe13ec4bf66d72a42cc0b5d4fed9356cd2b99", -1 },
-        { "LANGUAGES/Italian.bin", 265848, "bd934d3bc35d8bfb374ac51f14cb67b3678c74a366efc1aba8c49d2e3c01db8b", -1 },
-        { "LANGUAGES/Korean.bin", 218616, "88f8cbc56bd5383f2416d2159534988ea32a2b1d034374a6b1e2e3671d60d4ba", -1 },
-        { "LANGUAGES/Swedish.bin", 267512, "2bf947e5988dd21d21758dd18ff4fb2a3e3fac0955d60862e1d7958c55faf597", -1 },
-    };
-    return files;
 }
 
 }}

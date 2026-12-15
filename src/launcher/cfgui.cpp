@@ -8,6 +8,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <strings.h>
 
 namespace ug2 { namespace cfgui {
 
@@ -1121,7 +1122,9 @@ std::string Configurator::popupText() const
     }
     case Screen::ConfirmStop:
         return m_saving ? "Stop the install? The mod stays as it was and its switches go back."
-               : m_offer.fromZip ? "Stop the install? The files unpacked so far will be removed. The zip stays."
+               : m_offer.fromZip ? std::string("Stop the install? The files unpacked so far will be removed. The ") +
+                                       (m_offer.zip.size() > 4 && !strcasecmp(m_offer.zip.c_str() + m_offer.zip.size() - 4,
+                                                                               ".zip") ? "zip" : "archive") + " stays."
                         : "Stop the download? The files fetched so far will be removed.";
     case Screen::DownloadError:
         return m_error;

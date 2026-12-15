@@ -14,14 +14,18 @@
 #define TAB_SETTING(id)         // a Mods tab switch the game never reads
 #endif
 #ifndef CAR_SET
-#define CAR_SET(folder, revision)   // mods/<folder> is switched by its chosen cars; its installer's revision
+#define CAR_SET(name, revision)     // a car pack of mods/carpacks, in install order: its chosen cars, its revision
 #endif
 
 #include "extra_options/extra_options.def"
 #include "no_visual_rep/no_visual_rep.def"
 #include "unlimiter/unlimiter.def"
 #include "car_sound_tuner/car_sound_tuner.def"
+#include "bayviewforever/bayviewforever.def"
 #include "bayview/bayview.def"
+#include "integra_dc2/integra_dc2.def"
+#include "s2000_ap1/s2000_ap1.def"
+#include "silvia_s15/silvia_s15.def"
 
 #undef MOD
 #undef SETTING

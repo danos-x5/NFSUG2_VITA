@@ -165,6 +165,8 @@ public:
 
     const gc::Career* find(const std::string& career) const;
     const std::vector<gc::Career>& careers() const { return m_careers; }
+    // Port: the car's GCarUnlocks events become the stock car's, record by record.
+    bool unlockAs(const std::string& car, const std::string& as, std::string* error);
 
 private:
     gc::Career* career(const std::string& name, std::string* error);

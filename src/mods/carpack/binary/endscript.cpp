@@ -14,6 +14,7 @@
 #include "tracks.h"
 #include "acid.h"
 #include <cstring>
+#include <map>
 #include <memory>
 
 namespace ug2 { namespace bin { namespace end {
@@ -42,6 +43,15 @@ std::string trim(const std::string& s)
     while (b > a && space(s[b - 1]))
         --b;
     return s.substr(a, b - a);
+}
+
+// A game path in a claim's key: upper case, '/' separated.
+std::string keyPath(std::string s)
+{
+    s = upper(s);
+    for (char& c : s)
+        c = c == '\\' ? '/' : c;
+    return s;
 }
 
 bool startsWith(const std::string& s, const char* p)
@@ -339,7 +349,8 @@ struct Sdb
 {
     std::string name;                   // SynchronizedDatabase.Filename: upper case, as the scripts name it
     std::string path;                   // the game file
-    std::unique_ptr<Database> db;
+    std::unique_ptr<Database> owned;    // null when the host keeps it
+    Database* db = nullptr;
 };
 
 // Datamap.Tracks DriftType == DOWNHILL; an id's first track wins.
@@ -384,6 +395,7 @@ Registry ug2Registry()
     r.add("Materials", [](Keys& k) { return makeMaterials(&k); });
     r.add("TPKBlocks", makeTPKBlocks);
     r.add("CarTypeInfos", [](Keys& k) { return makeCarTypeInfos(&k); });
+    r.add("PerformanceConfigs", [](Keys&) { return std::unique_ptr<Manager>(); });    // null: Database makes it, linked to its CarTypeInfos
     r.add("SlotTypes", [](Keys& k) { return std::unique_ptr<Manager>(makeSlotTypes(&k).release()); });
     r.add("DBModelParts", [](Keys& k) { return makeDBModelParts(&k); });
     r.add("Tracks", [](Keys& k) { return makeTracks(&k); });
@@ -400,7 +412,7 @@ class Run
 {
 public:
     Run(Host& host, const Options& options, Keys& keys) : m_host(host), m_options(options), m_keys(keys),
-        m_registry(ug2Registry()) {}
+        m_registry(ug2Registry()), m_copies(options.copies ? *options.copies : m_ownCopies) {}
 
     bool launch(const std::string& launchFile, std::string* error);
     bool script(std::string* error);
@@ -417,6 +429,7 @@ private:
     bool execute(const Node& n, std::string* error);
     bool gamePath(const std::string& path, std::string* out, std::string* error);
     bool modPath(const std::string& path, std::string* out, std::string* error);
+    bool claim(const std::string& key, const Bytes& value, std::string* error);
     void progress(float f, const std::string& text)
     {
         if (m_options.progress)
@@ -432,7 +445,14 @@ private:
     std::string m_dir;                  // the main endscript's folder, relative to m_root
     std::vector<Node> m_nodes;
     std::vector<Sdb> m_profile;
+    std::map<std::string, std::string> m_ownCopies;
+    std::map<std::string, std::string>& m_copies;   // copy_incareer: car to the car it copied
 };
+
+bool Run::claim(const std::string& key, const Bytes& value, std::string* error)
+{
+    return !m_options.claim || m_options.claim(key, value, error);
+}
 
 Sdb* Run::find(const std::string& name)
 {
@@ -446,6 +466,13 @@ std::unique_ptr<Database> Run::database()
 {
     std::unique_ptr<Database> db(new Database(m_keys, m_registry));
     static_cast<GCareers*>(db->manager("GCareers"))->setDownhill(downhillOf(db.get()));
+    const std::function<std::string(const std::string&)> careerPartner = m_options.careerPartner;
+    const std::map<std::string, std::string>* copies = &m_copies;
+    db->setupDonor = [careerPartner, copies](const std::string& car) {
+        const std::string partner = careerPartner ? careerPartner(car) : std::string();
+        auto copied = copies->find(car);
+        return !partner.empty() ? partner : copied != copies->end() ? copied->second : std::string();
+    };
     return db;
 }
 
@@ -471,13 +498,27 @@ bool Run::modPath(const std::string& path, std::string* out, std::string* error)
 
 bool Run::loadFile(Sdb& s, std::string* error)
 {
+    if (m_host.keepsDatabases())
+        if (Database* kept = m_host.keptDatabase(s.path))
+        {
+            s.owned.reset();
+            s.db = kept;
+            return true;
+        }
     Bytes data;
     std::string why;
-    if (!m_host.readGame(s.path, &data, &why) || !s.db->load(data, &why))
+    if (!s.owned)
+    {
+        s.owned = database();
+        s.db = s.owned.get();
+    }
+    if (!m_host.loadGame(s.path, &data, &why) || !s.db->load(std::move(data), &why))
     {
         *error = "Error when loading file " + s.name + " -> " + why;
         return false;
     }
+    if (m_host.keepsDatabases())
+        m_host.keepDatabase(s.path, std::move(s.owned));
     return true;
 }
 
@@ -489,8 +530,19 @@ bool Run::saveFile(Sdb& s, std::string* error)
         *error = "Error when saving file " + s.name + " -> " + why;
         return false;
     }
+    if (m_host.keepsDatabases())
+    {
+        if (s.owned)
+            m_host.keepDatabase(s.path, std::move(s.owned));
+        if (!m_host.keptSaved(s.path, *s.db, &why))
+        {
+            *error = "Error when saving file " + s.name + " -> " + why;
+            return false;
+        }
+        return true;
+    }
     Bytes out;
-    if (!s.db->save(&out, &why) || !m_host.writeGame(s.path, out, &why))
+    if (!s.db->save(&out, &why) || !m_host.saveGame(s.path, std::move(out), &why))
     {
         *error = "Error when saving file " + s.name + " -> " + why;
         return false;
@@ -523,6 +575,15 @@ bool Run::launch(const std::string& launchFile, std::string* error)
     std::vector<Command> commands;
     if (!parseScript(m_host, join(m_root, script), &commands, error))
         return false;
+    for (size_t i = 0; i < m_options.after.size(); ++i)
+    {
+        Command c;
+        c.file = "port";
+        c.line = int(i + 1);
+        c.text = m_options.after[i];
+        c.words = smartSplit(c.text);
+        commands.push_back(std::move(c));
+    }
     for (Command& c : commands)
     {
         Node n;
@@ -641,7 +702,6 @@ bool Run::launch(const std::string& launchFile, std::string* error)
         Sdb s;
         s.name = upper(files[i]);
         gamePath(files[i], &s.path, error);
-        s.db = database();
         if (!loadFile(s, error))
             return false;
         m_profile.push_back(std::move(s));
@@ -745,7 +805,9 @@ bool Run::execute(const Node& n, std::string* error)
             *error = "File with path " + w[4] + " does not exist";
             return false;
         }
-        return m->import(type, data, error);
+        const std::string stem = path.substr(path.rfind('/') + 1);
+        const std::string key = "import " + keyPath(w[2]) + " " + w[3] + " " + upper(stem.substr(0, stem.rfind('.')));
+        return claim(key, data, error) && m->import(type, data, error);
     }
     if (verb == "move_file")
     {
@@ -798,7 +860,8 @@ bool Run::execute(const Node& n, std::string* error)
             *error = "File with path " + w[6] + " does not exist";
             return false;
         }
-        return static_cast<TPKBlocks*>(m)->addOrReplaceTexture(w[3], w[4], w[5], dds, error);
+        return claim("texture " + keyPath(w[1]) + " " + w[3] + " " + w[4], dds, error) &&
+               static_cast<TPKBlocks*>(m)->addOrReplaceTexture(w[3], w[4], w[5], dds, error);
     }
     if (verb == "copy_incareer" || verb == "add_incareer" || verb == "update_incareer")
     {
@@ -811,8 +874,14 @@ bool Run::execute(const Node& n, std::string* error)
             return false;
         }
         GCareers* g = static_cast<GCareers*>(m);
+        const bool copy = verb == "copy_incareer", update = verb == "update_incareer";
+        const std::string record = w[copy ? 6 : 5] + (update ? " " + w[6] : std::string());
+        const std::string value = copy ? w[5] : update ? w[7] : std::string();
+        const std::string key = "career " + keyPath(w[1]) + " " + w[3] + " " + w[4] + " " + record;
+        if (!claim(key, Bytes(value.begin(), value.end()), error))
+            return false;
         if (verb == "copy_incareer")
-            return g->copy(w[3], w[4], w[5], w[6], error);
+            return g->copy(w[3], w[4], w[5], w[6], error) && (m_copies[w[6]] = w[5], true);
         if (verb == "add_incareer")
             return g->add(w[3], w[4], w[5], error);
         if (w.size() != 8)
@@ -836,7 +905,8 @@ bool Run::execute(const Node& n, std::string* error)
         s.name = name;
         if (!gamePath(name, &s.path, error))
             return false;
-        s.db = database();
+        s.owned = database();
+        s.db = s.owned.get();
         const bool exists = m_host.gameExists(s.path);
         if (type == ImportType::Negate && exists)
         {
@@ -845,6 +915,8 @@ bool Run::execute(const Node& n, std::string* error)
         }
         else if (!(type == ImportType::Synchronize && exists) && !m_host.writeGame(s.path, Bytes(), error))
             return false;
+        if (s.owned && m_host.keepsDatabases())
+            m_host.keepDatabase(s.path, std::move(s.owned));
         m_profile.push_back(std::move(s));
         return true;
     }
@@ -872,7 +944,8 @@ bool Run::execute(const Node& n, std::string* error)
             *error = "Object " + w[3] + " is not a STRBlock";
             return false;
         }
-        return static_cast<STRBlocks*>(m)->addOrUpdateString(w[3], w[4], w[5], w[6], error);
+        return claim("string " + keyPath(w[1]) + " " + w[3] + " " + w[5], Bytes(w[6].begin(), w[6].end()), error) &&
+               static_cast<STRBlocks*>(m)->addOrUpdateString(w[3], w[4], w[5], w[6], error);
     }
     *error = "Command " + verb + " is not supported by the port";
     return false;
@@ -965,6 +1038,7 @@ bool Run::save(std::string* error)
         progress(0.85f + 0.15f * float(i) / float(m_profile.size()), "Saving " + m_profile[i].name);
         if (!saveFile(m_profile[i], error))
             return false;
+        m_profile[i].owned.reset();
     }
     progress(1.0f, std::string());
     return true;

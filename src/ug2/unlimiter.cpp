@@ -263,13 +263,16 @@ bool canBeDrivenByAi(const std::string& name)
 namespace
 {
 
-// The active car set's choice for its car; -1 otherwise.
+// The choice of the active car pack holding the car; -1 otherwise.
 int carSetUnlocked(const std::string& name)
 {
     const overlay::Status& set = overlay::current();
-    if (!overlay::active() || !set.carSet || !overlay::stampCars(set.stamp).count(name))
+    if (!overlay::active() || !set.carSet)
         return -1;
-    return set.unlocked ? 1 : 0;
+    for (const overlay::StampPack& pack : set.stamp.packs)
+        if (pack.cars.count(name))
+            return set.unlocked.count(pack.name) ? 1 : 0;
+    return -1;
 }
 
 }
@@ -287,22 +290,24 @@ bool initiallyUnlocked(const std::string& name)
 int careerLoaded()
 {
     const overlay::Status& set = overlay::current();
-    if (!overlay::active() || !set.carSet || !set.unlocked)
+    if (!overlay::active() || !set.carSet || set.unlocked.empty())
         return 0;
     const reg32 table = rc::ld32(CarUnlocks);
     const int32_t count = int32_t(rc::ld32(CarUnlockCount));
     int cleared = 0;
-    for (const std::string& car : overlay::stampCars(set.stamp))
-        for (int32_t i = 0; table && i < count; ++i)
-        {
-            const reg32 record = table + reg32(i) * CarUnlockSize;
-            if (rc::ld32(record) != carsave::stringHash(car) || (!rc::ld32(record + 4) && !rc::ld32(record + 8)))
-                continue;
-            rc::st32(record + 4, 0);
-            rc::st32(record + 8, 0);
-            ++cleared;
-            pf::logInfo("unlimiter: %s %s: InitiallyUnlocked, no career event needed", set.name.c_str(), car.c_str());
-        }
+    for (const overlay::StampPack& pack : set.stamp.packs)
+        for (const std::string& car : set.unlocked.count(pack.name) ? pack.cars : overlay::Cars())
+            for (int32_t i = 0; table && i < count; ++i)
+            {
+                const reg32 record = table + reg32(i) * CarUnlockSize;
+                if (rc::ld32(record) != carsave::stringHash(car) || (!rc::ld32(record + 4) && !rc::ld32(record + 8)))
+                    continue;
+                rc::st32(record + 4, 0);
+                rc::st32(record + 8, 0);
+                ++cleared;
+                pf::logInfo("unlimiter: %s %s: InitiallyUnlocked, no career event needed", pack.name.c_str(),
+                            car.c_str());
+            }
     return cleared;
 }
 

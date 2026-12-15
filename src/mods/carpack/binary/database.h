@@ -1,7 +1,9 @@
-// Nikki UG2 Datamap, DatabaseLoader and DatabaseSaver: one game file's managers, loaded from and saved to bytes.
+// Nikki UG2 Datamap, DatabaseLoader and DatabaseSaver (Darius 1.7.1): one game file's managers, loaded from and saved
+// to bytes.
 #pragma once
 #include "keys.h"
 #include "manager.h"
+#include "performance.h"
 #include <functional>
 #include <memory>
 
@@ -23,12 +25,12 @@ private:
 class Database
 {
 public:
-    // The 13 UG2 managers in DatabaseSaver order.
-    static const char* const Names[13];
+    // The 14 UG2 managers in DatabaseSaver order.
+    static const char* const Names[14];
 
     Database(Keys& keys, const Registry& registry);
     // Nikki Load: the file's bytes, JDLZ/RAWW/HUFF packed or not.
-    bool load(const Bytes& file, std::string* error);
+    bool load(Bytes file, std::string* error);
     // Nikki Save: the unpacked bytes Binary writes back.
     bool save(Bytes* out, std::string* error);
     Manager* manager(const std::string& name) const;
@@ -36,7 +38,8 @@ public:
     // The unpacked bytes load read.
     const Bytes& file() const { return m_file; }
 
-    std::string watermark = "Binary by MaxHwoy | Automated";  // Options.Watermark of the reference run
+    std::string watermark = "Binarius | Automated";    // Binarius 2.11.1's SynchronizedDatabase.Watermark
+    SetupDonor setupDonor;      // a car's PerformanceConfig donor; empty: the first racer with setups
 
 private:
     Keys& m_keys;

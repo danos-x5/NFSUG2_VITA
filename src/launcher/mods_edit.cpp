@@ -138,6 +138,24 @@ std::string vanillaValue(const Feature& mod)
     return def(mod).vanilla;
 }
 
+std::string freshValue(const Feature& mod)
+{
+    return def(mod).fresh ? def(mod).fresh : def(mod).vanilla;
+}
+
+namespace
+{
+
+// A key missing from a file the game reads is absent or vanilla; without the file, the value Save would write.
+std::string missingValue(const Feature& mod, const State& s)
+{
+    if (!s.iniFound || s.unreadable)
+        return freshValue(mod);
+    return def(mod).absent ? def(mod).absent : vanillaValue(mod);
+}
+
+}
+
 bool writeFresh(const Mod& src, const std::string& file, const char* section, const char* key,
                 const std::string& value)
 {
@@ -146,7 +164,7 @@ bool writeFresh(const Mod& src, const std::string& file, const char* section, co
     {
         const bool chosen = section && !strcmp(k.section, section) && !strcmp(k.key, key);
         const Feature* mod = modOf(src, k);
-        const std::string v = chosen ? value : mod ? vanillaValue(*mod) : std::string(k.def);
+        const std::string v = chosen ? value : mod ? freshValue(*mod) : std::string(k.def);
         if (!v.empty())
             lines.push_back(ini::Line{ k.section, k.key, v, mod ? mod->comment : nullptr });
     }
@@ -206,16 +224,16 @@ std::vector<cfgui::ModView> views(const std::string& gameFolder)
             view.step = setting.step;
             view.labels.assign(setting.labels.begin(), setting.labels.end());
             // ExtraOptions 5.1.0.1340 every key: deviation (user decision): default, reset and new file are vanilla
-            view.reset = vanillaValue(mod);
+            view.reset = freshValue(mod);
             view.vanilla = vanillaValue(mod);
             view.vanillaChoice = view.vanilla.empty();
             view.own = mod.own != nullptr;
             if (s.keyFound)
                 view.value = formatValue(view.kind == cfgui::ModKind::Bool ? s.value != 0 : s.value);
             else
-                view.value = view.vanilla;
+                view.value = missingValue(mod, s);
             // A launcher-only switch's requirement is for switching it on; its saved state is the game's
-            view.enabled = (s.keyFound ? s.on : view.vanilla != "0" && !view.vanilla.empty()) && (s.met || mod.own);
+            view.enabled = (s.keyFound ? s.on : view.value != "0" && !view.value.empty()) && (s.met || mod.own);
             if (!s.met)
                 view.requirements = s.requirements;
             if (src.downloadable() && !setting.requirementsString(gameFolder).empty())
@@ -247,10 +265,10 @@ bool save(const Feature& mod, const std::string& gameFolder, const std::string& 
     const std::string file = pathIn(gameFolder, src.iniPath);
     const State s = state(mod, gameFolder);
     const bool found = s.iniFound && !s.unreadable;
-    const bool same = !s.keyFound ? value == vanillaValue(mod)
+    const bool same = !s.keyFound ? value == missingValue(mod, s)
                       : def(mod).kind == modreq::Kind::Bool ? (s.value != 0) == (value != "0")
                                                             : formatValue(s.value) == value;
-    if ((found && same) || (!s.iniFound && value == vanillaValue(mod)))
+    if ((found && same) || (!s.iniFound && value == freshValue(mod)))
         return true;
     const bool written = found ? ini::set(file, def(mod).section, def(mod).key, value, mod.comment)
                                : writeFresh(src, file, def(mod).section, def(mod).key, value);

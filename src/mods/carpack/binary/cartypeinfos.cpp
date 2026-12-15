@@ -3,12 +3,14 @@
 #include "binkeys.h"
 #include "padding.h"
 #include "serialized.h"
+#include <algorithm>
+#include <cstring>
 
 namespace ug2 { namespace bin {
 
 namespace {
 
-const size_t CarSize = 0x890;
+const size_t CarSize = 0x890, IndexOffset = 0x840;
 
 struct Wheel
 {
@@ -72,6 +74,7 @@ struct Car
     uint8_t availableSkins[10] = {};
     bool suv = false, skinnable = false;
     Skin skins[10];
+    Bytes raw;                                 // the record as loaded or plainly imported; written back as it is
 };
 
 void words(Reader& r, uint32_t* v, size_t n)
@@ -481,7 +484,9 @@ public:
             for (int i = 0; i < count; ++i)
             {
                 Car car;
+                const size_t at = r.pos();
                 bin::disassemble(r, m_keys, &car);
+                car.raw.assign(file.begin() + long(at), file.begin() + long(std::min(at + CarSize, file.size())));
                 if (!r.ok())
                     return fail(error, "CarTypeInfos block runs past the end of the file");
                 binHash(car.name, m_keys);
@@ -523,7 +528,15 @@ public:
         for (Car& car : m_cars)
         {
             car.index = count++;
-            bin::assemble(w, m_keys, car);
+            if (car.raw.size() != CarSize)
+            {
+                bin::assemble(w, m_keys, car);
+                continue;
+            }
+            // Darius 1.7.1 CarTypeInfo: a record is written as the game's structure it was read as (no rewrite)
+            Bytes record = car.raw;
+            memcpy(&record[IndexOffset], &car.index, 4);
+            w.bytes(record);
         }
         w.u32(CarSkinsId);
         w.i32(-1);
@@ -547,12 +560,27 @@ public:
             setSkin(r, m_keys, &car);
         if (!r.ok())
             return fail(error, "CarTypeInfos collection file is cut short");
+        if (!nikki && payload.size() >= CarSize)
+            car.raw.assign(payload.begin(), payload.begin() + long(CarSize));
         const int index = find(car.name);
         if (index < 0)
             m_cars.push_back(std::move(car));
         else if (type != ImportType::Negate)
+        {
+            // Darius 1.7.1 CarTypeInfoManager: a plain import keeps the car's skins
+            if (!nikki)
+                std::copy(std::begin(m_cars[size_t(index)].skins), std::end(m_cars[size_t(index)].skins), std::begin(car.skins));
             m_cars[size_t(index)] = std::move(car);
+        }
         return true;
+    }
+
+    std::vector<CarEntry> entries() const
+    {
+        std::vector<CarEntry> out;
+        for (const Car& car : m_cars)
+            out.push_back({ car.name, car.usage == 0 });
+        return out;
     }
 
 private:
@@ -574,6 +602,12 @@ private:
     std::vector<Car> m_cars;
 };
 
+}
+
+std::vector<CarEntry> carEntries(const Manager& cars)
+{
+    const CarTypeInfos* list = dynamic_cast<const CarTypeInfos*>(&cars);
+    return list ? list->entries() : std::vector<CarEntry>();
 }
 
 std::unique_ptr<Manager> makeCarTypeInfos(BinKeys* keys)

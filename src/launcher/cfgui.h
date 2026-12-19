@@ -576,6 +576,7 @@ private:
     // After a feature switched on: its own download, if it needs one.
     void afterSwitch(int modIndex);
     void revertGroup();
+    void dropUnsaved();
     void sendValues();
 
     std::string m_cfgText;

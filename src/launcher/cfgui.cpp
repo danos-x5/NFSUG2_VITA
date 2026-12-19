@@ -1340,6 +1340,14 @@ void Configurator::revertGroup()
             mod.current = mod.initial;
 }
 
+// Mods tab values back to the saved ones: an activation that stopped (it saved the player's edits first).
+void Configurator::dropUnsaved()
+{
+    for (Mod& mod : m_mods)
+        mod.current = mod.initial;
+    sendValues();
+}
+
 void Configurator::afterSwitch(int modIndex)
 {
     Mod& mod = m_mods[modIndex];
@@ -2055,8 +2063,18 @@ Outcome Configurator::activate(uint32_t held, uint32_t pressed)
             m_progress = ModFiles::Progress();
             m_stopping = false;
             m_complete = false;
+            // A car pack's download starts only with cars chosen: its rows take the values online play needs first.
+            for (Mod& row : m_mods)
+                if (row.view.downloadName == view.downloadName && ruleOf(row.view))
+                {
+                    const std::string need = requiredValue(*ruleOf(row.view), row.view, row.current);
+                    if (!need.empty())
+                        row.current = need;
+                }
+            sendValues();
             if (!m_files->start(view.id, &error))
             {
+                dropUnsaved();
                 stopActivation("Could not download the " + files + ".", error, held);
                 return Outcome::Running;
             }
@@ -2072,12 +2090,15 @@ Outcome Configurator::activate(uint32_t held, uint32_t pressed)
         {
             m_files->finish();
             m_actStarted = false;
+            const bool met = phase == ModFiles::Phase::Done && m_files->requirementsMet(view.id);
+            if (!met)
+                dropUnsaved();
             if (phase == ModFiles::Phase::Cancelled)
                 endActivation(held);
             else if (phase == ModFiles::Phase::Failed)
                 stopActivation(m_actFetching ? "Could not download the " + files + ". " + ConnectLine
                                              : "The " + files + " could not be installed.", m_progress.error, held);
-            else if (!m_files->requirementsMet(view.id))
+            else if (!met)
                 stopActivation("The " + files + " are installed but still not found.", view.requirements, held);
             else
                 endDownload(true);

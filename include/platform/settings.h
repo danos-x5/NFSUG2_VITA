@@ -11,7 +11,7 @@ namespace pf
 const int FreeLookDeadZoneDefault = 30;     // percent; 0 would let any stick drift turn the camera
 
 enum class SettingType : unsigned char { Bool, Int, Enum, String };
-enum class SettingGroup : unsigned char { General, Display, Controls, Audio, Performance, Developer, Count };
+enum class SettingGroup : unsigned char { General, Display, Controls, Audio, Performance, Online, Developer, Count };
 
 enum SettingFlags : unsigned
 {
@@ -20,6 +20,7 @@ enum SettingFlags : unsigned
     SettingOff              = 4,    // an Int that also takes "off", one step below min
     SettingAuto             = 8,    // absent means "auto": the code derives the value
     SettingHostOnly         = 16,   // read by the host build only
+    SettingSecret           = 32,   // a String never logged or shown: only whether it is set
     SettingNeedsShadowBuild = 64,   // read only with NFSU_NATIVE_SHADOW
     SettingInGame           = 128,  // set in the game's own menus, not shown by the configurator
     SettingRegistry         = 256,  // kept in registry.txt by the configurator, not in the cfg

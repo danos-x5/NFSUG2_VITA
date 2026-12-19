@@ -43,6 +43,7 @@ struct Stats
 };
 
 thread_local bool t_active = false;
+thread_local bool t_guestOnly = false;
 thread_local win32::d3d9::bridge::Capture t_capture;
 
 uint32_t ordered(float value)
@@ -273,8 +274,32 @@ Stats& statsOf(const Spec& spec)
 
 }
 
+// Empty, or the name is one of the comma-separated names.
+static bool listed(const std::string& list, const char* name)
+{
+    if (list.empty())
+        return true;
+    const std::string padded = "," + list + ",";
+    return padded.find("," + std::string(name) + ",") != std::string::npos;
+}
+
+GuestOnly::GuestOnly() : was(t_guestOnly)
+{
+    t_guestOnly = true;
+}
+
+GuestOnly::~GuestOnly()
+{
+    t_guestOnly = was;
+}
+
 void compare(const Spec& spec, win32::WinApplication* app, x86::CPU& cpu, Body native, Body guest, Declare declare)
 {
+    if (t_guestOnly)
+    {
+        guest(app, cpu);
+        return;
+    }
     if (t_active)
     {
         native(app, cpu);
@@ -283,8 +308,9 @@ void compare(const Spec& spec, win32::WinApplication* app, x86::CPU& cpu, Body n
     static const uint32_t rate = pf::cachedStatic([] {
         return uint32_t(std::max(NFSU_DEV_INT("native_shadow_rate", 8), 1));
     });
+    static const std::string only = pf::cachedStatic([] { return std::string(NFSU_DEV_STRING("native_shadow_only", "")); });
     Stats& stats = statsOf(spec);
-    if (stats.calls.fetch_add(1, std::memory_order_relaxed) % rate != 0)
+    if (stats.calls.fetch_add(1, std::memory_order_relaxed) % rate != 0 || !listed(only, spec.name))
     {
         native(app, cpu);
         return;
@@ -311,7 +337,12 @@ void compare(const Spec& spec, win32::WinApplication* app, x86::CPU& cpu, Body n
         t_capture.clear();
         br::begin(t_capture, br::Capture::Record);
     }
-    guest(app, cpu);
+    {
+        const bool was = t_guestOnly;
+        t_guestOnly = spec.pure;
+        guest(app, cpu);
+        t_guestOnly = was;
+    }
     if (spec.bridge)
         br::end();
     guestResult.cpu = cpu;
@@ -369,7 +400,7 @@ void compare(const Spec& spec, win32::WinApplication* app, x86::CPU& cpu, Body n
                         text.c_str());
         }
     }
-    if (compared % ReportEvery == 0)
+    if (compared % ReportEvery == 0 || (compared < ReportEvery && !(compared & (compared - 1))))
     {
         pf::logInfo("shadow %s: %u compared, %u mismatches, worst %u ulps, %llu bridge calls", spec.name,
                     unsigned(compared), unsigned(stats.mismatches.load()), unsigned(stats.worst.load()),

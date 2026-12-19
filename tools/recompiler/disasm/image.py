@@ -1,8 +1,9 @@
-"""The game executable as the generator sees it: sections at their preferred addresses, base relocations, imports.
+"""A game module as the generator sees it: sections, base relocations, imports and exports.
 
-The image is never rebased; the runtime loads the same file at the same addresses. Every import gets a fake address
-in the header page below the code; the runtime writes these into the import address table and registers its shims
-there, so an indirect call through the table reaches the shim.
+The executable is never rebased; the runtime loads the same file at the same addresses. A library (server.dll) may be
+rebased to a fixed guest base: its HIGHLOW relocations are applied here as the runtime's loader applies them. Every
+import gets a fake address in the module's header page below its code; the runtime writes these into the import
+address table and registers its shims there, so an indirect call through the table reaches the shim.
 """
 
 import hashlib
@@ -10,9 +11,10 @@ import struct
 
 from . import pefile
 
-# Fake import addresses: one per import, in the PE header page (the code starts at FAKE_IMPORT_END).
-FAKE_IMPORT_BASE = 0x400a00
-FAKE_IMPORT_END = 0x401000
+# Fake import addresses: one per import, in the PE header page (the code starts at FAKE_IMPORT_END), as offsets from
+# the image base.
+FAKE_IMPORT_BASE = 0xa00
+FAKE_IMPORT_END = 0x1000
 
 # Names of imports by ordinal (pefile's table does not know these DLLs).
 ORDINALS = {
@@ -56,12 +58,18 @@ class Import:
 
 
 class Image:
-    def __init__(self, path, relocation_section=None):
-        """relocation_section: the section holding relocation blocks the directory lost."""
+    def __init__(self, path, relocation_section=None, rebase=None):
+        """relocation_section: the section holding relocation blocks the directory lost. rebase: the base to load a
+        library at (its relocations applied)."""
         with open(path, 'rb') as f:
             self.file_bytes = f.read()
         self.sha256 = hashlib.sha256(self.file_bytes).hexdigest()
         pe = pefile.PE(data=self.file_bytes)
+        self.preferred_base = pe.OPTIONAL_HEADER.ImageBase
+        if rebase is not None and rebase != self.preferred_base:
+            if not getattr(pe, 'DIRECTORY_ENTRY_BASERELOC', None):
+                raise AssertionError('no base relocations: the image cannot move to 0x%x' % rebase)
+            pe = pefile.PE(data=self.rebased(pe, rebase))
         self.base = pe.OPTIONAL_HEADER.ImageBase
         self.entry_point = self.base + pe.OPTIONAL_HEADER.AddressOfEntryPoint
         self.size_of_image = pe.OPTIONAL_HEADER.SizeOfImage
@@ -84,7 +92,7 @@ class Image:
         if not self.relocations and relocation_section is not None:
             self.relocations = self.relocation_blocks(relocation_section)
         self.imports = []
-        fake = FAKE_IMPORT_BASE
+        fake = self.base + FAKE_IMPORT_BASE
         for descriptor in pe.DIRECTORY_ENTRY_IMPORT:
             dll = descriptor.dll.decode().lower()
             if dll.endswith('.dll'):
@@ -96,11 +104,29 @@ class Image:
                     name = ORDINALS.get((dll, imp.ordinal))
                     if not name:
                         raise AssertionError('unknown import %s ordinal %d' % (dll, imp.ordinal))
-                if fake >= FAKE_IMPORT_END:
-                    raise AssertionError('fake import addresses reach 0x%x' % FAKE_IMPORT_END)
+                if fake >= self.base + FAKE_IMPORT_END:
+                    raise AssertionError('fake import addresses reach 0x%x' % (self.base + FAKE_IMPORT_END))
                 self.imports.append(Import(dll, name, imp.address, fake))
                 fake += 1
         self.code_sections = [s for s in self.sections if s.code]
+        # Exports: (name or '', ordinal, address).
+        self.exports = [((e.name or b'').decode('latin1'), e.ordinal, self.base + e.address)
+                        for e in getattr(getattr(pe, 'DIRECTORY_ENTRY_EXPORT', None), 'symbols', [])]
+
+    def rebased(self, pe, base):
+        """The file's bytes as the runtime's loader leaves them at base: each HIGHLOW site moved, ImageBase set."""
+        data = bytearray(self.file_bytes)
+        delta = (base - self.preferred_base) & 0xffffffff
+        for block in pe.DIRECTORY_ENTRY_BASERELOC:
+            for entry in block.entries:
+                if entry.type == IMAGE_REL_BASED_HIGHLOW:
+                    offset = pe.get_offset_from_rva(entry.rva)
+                    (value,) = struct.unpack_from('<I', data, offset)
+                    struct.pack_into('<I', data, offset, (value + delta) & 0xffffffff)
+                elif entry.type != 0:
+                    raise AssertionError('relocation type %d at RVA 0x%x' % (entry.type, entry.rva))
+        struct.pack_into('<I', data, pe.OPTIONAL_HEADER.get_file_offset() + 28, base)
+        return bytes(data)
 
     def relocation_blocks(self, address):
         """HIGHLOW sites of the IMAGE_BASE_RELOCATION chain starting a section."""

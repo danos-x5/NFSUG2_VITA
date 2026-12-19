@@ -5,10 +5,12 @@
 // drawing of a frame's scenes (render thread). Used by gxm_device.cpp.
 
 #include "draw_sort.h"
+#include "gpu_heap.h"
 #include <platform/gxm.h>
 #include <platform/switches.h>
 #include <platform/render.h>
 #include <platform/sync.h>
+#include <platform/texmem.h>
 #include <psp2/gxm.h>
 #include <psp2/kernel/sysmem.h>
 #include <atomic>
@@ -20,53 +22,6 @@
 #include <vector>
 
 namespace pf { namespace gxm {
-
-// Sub-allocates GPU-mapped memory blocks (first fit, coalescing free list); callers serialise calls.
-class GpuHeap
-{
-public:
-    GpuHeap(const char* name, SceKernelMemBlockType type, uint32_t chunkSize, uint32_t attributes);
-    ~GpuHeap();
-    // Null when no block can be added; quiet: no failure counted or logged.
-    void* allocate(uint32_t size, uint32_t alignment, bool quiet = false);
-    // Counts and logs a failed allocation.
-    void failed(uint32_t size);
-    void free(void* pointer);
-    uint32_t usedBytes() const { return m_usedBytes; }
-    uint32_t totalBytes() const { return m_totalBytes; }
-    uint32_t largestHole() const;
-    uint32_t sizeOf(void* pointer) const;
-    // Most bytes of chunks (0: no limit); the last chunk takes what is left.
-    void setLimit(uint32_t bytes) { m_limit = bytes; }
-    // Empty chunks beyond one spare go back to the system.
-    void setShrink(bool on) { m_shrink = on; }
-    // Every empty chunk goes back, the spare too.
-    void trimEmpty();
-
-private:
-    struct Chunk
-    {
-        SceUID                          uid;
-        uint8_t*                        base;
-        uint32_t                        size;
-        std::map<uint32_t, uint32_t>    holes;      // offset -> size
-    };
-    bool addChunk(uint32_t minimum);
-    void trim(Chunk* chunk);
-
-    const char*                         m_name;
-    SceKernelMemBlockType               m_type;
-    uint32_t                            m_chunkSize;
-    uint32_t                            m_attributes;
-    std::vector<Chunk*>                 m_chunks;
-    std::unordered_map<void*, std::pair<Chunk*, uint32_t>> m_used;   // pointer -> chunk, size
-    uint32_t                            m_usedBytes = 0;
-    uint32_t                            m_totalBytes = 0;
-    uint32_t                            m_limit = 0;
-    uint32_t                            m_failures = 0;
-    bool                                m_full = false;     // the last chunk asked for could not be had
-    bool                                m_shrink = false;
-};
 
 // GPU-read memory (MAIN_NC) for what frames in flight read: chunks are reused once every frame that used them is
 // finished. One thread uses a pool.
@@ -130,6 +85,8 @@ struct Texture : render::TextureStorage
 struct Depth : render::DepthStorage
 {
     void*                       data;
+    uint32_t                    bytes = 0;
+    uint8_t                     pool = texmem::PoolCdram;
     void*                       stencil;
     SceGxmDepthStencilSurface   surface;
     SceGxmDepthStencilSurface   msaaSurface;    // the same memory as samples of the msaa mode (samples > 1)
@@ -163,7 +120,7 @@ public:
     // layouts; the number created. Save: after the render thread has stopped.
     uint32_t loadPrograms(const char* path);
     void savePrograms(const char* path) const;
-    render::TextureStorage* createTexture(const render::TextureDesc& desc);
+    render::TextureStorage* createTexture(const render::TextureDesc& desc, const texmem::Tag* owner = nullptr);
     void writeTexture(render::TextureStorage* texture, uint32_t face, uint32_t level, const void* data, uint32_t pitch);
     void readTexture(const render::TextureStorage* texture, uint32_t face, uint32_t level, void* data, uint32_t pitch);
     void copyTexture(render::TextureStorage* to, const render::TextureStorage* from);
@@ -186,6 +143,7 @@ public:
     bool uploadDone(uint32_t ticket);
     uint32_t textureBytesInUse() const { return m_textureHeap ? m_textureHeap->usedBytes() : 0; }
     TextureMemory textureMemory();
+    TextureRoom textureRoom();
     void collectTextures();
     void waitUpload(uint32_t ticket);
     // Until the queued writes into the texture are finished.
@@ -401,8 +359,14 @@ private:
     void freePending();
     void destroy(int kind, void* object);
     void queueRelease(int kind, void* object, uint32_t after, uint32_t bytes);
-    // A texture heap block; on failure frees what is finished, then waits a little for submitted frames.
-    void* allocateTexture(uint32_t bytes, uint32_t alignment);
+    // Each pool in turn, freeing finished textures, then waiting.
+    void* allocateTexture(uint32_t bytes, uint32_t alignment, const texmem::Tag& tag, bool target, bool placeholder,
+                          uint8_t* pool);
+    // Under m_heapLock: each pool's GPU heap tried once, null none.
+    void* allocateIn(const texmem::Pool* pools, uint32_t count, uint32_t bytes, uint32_t alignment, uint8_t* pool);
+    void freeIn(uint8_t pool, void* data);
+    void noteFallback(uint8_t pool, uint32_t bytes, const texmem::Tag& tag);
+    void counted(const Texture* t);
     bool waitForPending();
     const VertexEntry* vertexProgram(uint8_t program, uint8_t layout);
     const FragmentEntry* fragmentProgram(const render::DrawState& state, bool msaa);
@@ -450,7 +414,11 @@ private:
     SceGxmContext*          m_context = nullptr;
     SceGxmShaderPatcher*    m_patcher = nullptr;
     GpuHeap*                m_textureHeap = nullptr;
+    GpuHeap*                m_mainHeap = nullptr;       // textures video memory cannot hold (texture_main_mb)
     GpuHeap*                m_bufferHeap = nullptr;
+    uint32_t                m_carReserve = 0;           // texture_cdram_reserve_mb
+    texmem::Counts          m_counts;                   // m_heapLock
+    texmem::FallbackLog     m_fallbacks;
     Slot                    m_slots[Slots];
     uint32_t                m_lastIndex = 0;
     uint32_t                m_lastSubmitted = 0;

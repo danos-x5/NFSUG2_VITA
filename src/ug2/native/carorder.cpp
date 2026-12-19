@@ -40,7 +40,7 @@ typedef x86::reg32 reg32;
 const reg32 CarDb = 0x83ad90, CarDbSize = 0xab4c, StockCount = 0x540, Region = 0x864f24;
 const reg32 StockStride = 0x1c, StockHandle = 0x8, StockSlots = 48;
 const reg32 ItemLink = 0x10, ItemPlayer = 0x910, ItemType = 0x918, ItemHandle = 0x920;
-const reg32 CarTypeInfos = 0x8a1ccc, TypeSize = 0x890, TypeIndex = 0x840, TypeUsage = 0x844, MaxTypes = 256;
+const reg32 CarTypeInfos = 0x8a1ccc, TypeSize = 0x890, TypeIndex = 0x840, TypeUsage = 0x844, TypeSuv = 0x88a, MaxTypes = 256;
 const size_t MaxItems = 1024;
 
 std::string typeName(reg32 type)
@@ -66,6 +66,8 @@ std::vector<CarType> carTypes()
         for (unsigned char c : name)
             hash = hash * 33 + c;
         t.hash = hash;
+        t.name = name;
+        t.suv = rc::ld8(base + i * TypeSize + TypeSuv) != 0;
         t.racer = rc::ld32(base + i * TypeSize + TypeUsage) == 0;
         if (overlay::active() && set.carSet)
             for (const overlay::StampPack& pack : set.stamp.packs)
@@ -140,6 +142,19 @@ void reorder(reg32 head)
     rc::st32(prev, head);
     rc::st32(head + 4, prev);
 }
+
+}
+
+int standIn(uint32_t type)
+{
+    const std::vector<CarType> types = carTypes();
+    if (type >= types.size() || !types[type].added)
+        return -1;
+    return standIns(types, loadedUnlocks(), rc::ld32(Region) ? 1 : 0)[type];
+}
+
+namespace
+{
 
 // The game's sort 0x43E650 (thiscall, ret 4), then the unlock order.
 void sort(win32::WinApplication* app, x86::CPU& cpu, const char* list)

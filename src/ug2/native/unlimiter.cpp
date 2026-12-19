@@ -226,14 +226,20 @@ bool timingSettled(reg32 at, reg32 factors, reg32 type)
 
 }
 
+// ComputeMiscStats' loop may end: only +0 writes can follow.
+bool unlimiterMiscStatsSettled(reg32 stats)
+{
+    const reg32 type = rc::ld32(stats);
+    return statSet(stats + 0x1c) && statSet(stats + 0x20) && timingSettled(stats + 0x14, ZeroToSixtyFactors, type) &&
+           timingSettled(stats + 0x18, ZeroToHundredFactors, type);
+}
+
 // Cave at 0x5B0981: ComputeMiscStats' not-done path (xor al, al).
 void unlimiterMiscStatsLoop(win32::WinApplication*, x86::CPU& cpu)
 {
-    const reg32 stats = cpu.esi, type = rc::ld32(stats);
     cpu.eax &= 0xffffff00u;
     // NFSU2 Unlimiter 3.1.1.1337 [Car capacity] ComputeMiscStats: deviation (performance only): the loop's last step at once when only +0 can follow
-    if (statSet(stats + 0x1c) && statSet(stats + 0x20) && timingSettled(stats + 0x14, ZeroToSixtyFactors, type) &&
-        timingSettled(stats + 0x18, ZeroToHundredFactors, type))
+    if (unlimiterMiscStatsSettled(cpu.esi))
     {
         cpu.edx = 0xf423f;
         cpu.ip = 0x5b0994;

@@ -40,6 +40,8 @@ The port sets the Vita's CPU and GPU clocks itself, so the game runs without an 
 If the game closes right away, `ux0:data/NeedForSpeedUnderground2/NeedForSpeedUnderground2.log` says what is missing.
 
 Your career is saved in `ux0:data/NeedForSpeedUnderground2/save/`. Copy that folder to back it up.
+`online_identity.txt` in the game folder holds the key made from your nfsu2.xyz passphrase, and the passphrase is
+`revived_passphrase` in `NeedForSpeedUnderground2.cfg`: don't share either.
 
 ### Icon and LiveArea images
 
@@ -90,27 +92,45 @@ The rear touch pad is split into four quadrants: L2 and R2 at the top, L3 and R3
 
 ## Settings
 
-### Start-up screen
+### LiveArea: Mods, Settings, Check for updates
 
-The VPK holds two programs: `eboot.bin`, a small launcher with the start-up screen and settings manager, and
-`game.bin`, the game. 
+Start on the game's LiveArea starts the game; before it, the launcher checks for updates for a few seconds at most
+(**Run startup update check**, see [Online tab](#online-tab)). When online play is not available it says why once,
+with Start for the Online tab and Circle to play offline and never see it again. The LiveArea also has **Mods** (Settings opened on
+its Mods tab), **Settings** (opened on its Config tab) and **Check for updates** (opened on its Update tab); these are the only ways to change the settings or to
+update. Each returns to the LiveArea when you leave it. Close the game first: while it runs, the system brings the game to the front instead.
+The updater is dormant for now: builds without `NFSU_UPDATER` (the default) have no **Check for updates**, no start-up
+check and no Update tab, so the LiveArea has **Mods** and **Settings** alone.
 
-Each time the game starts it first shows a short screen: press START to open the settings manager, or any other
-button to start the game at once; after 3 seconds it starts by itself. `show_configurator_on_boot=off` in the settings file turns the screen off: the launcher then starts the game
-at once.
+The VPK holds two programs: `eboot.bin`, a small tools app with Settings and the updater, and `game.bin`, the game.
 
-The manager has two tabs, switched with L and R: **Mods** for PC mod features (see [Mods tab](#mods-tab)) and
-**Config** for the port's own settings, every key of the settings file by group. Triangle shows or hides the dev settings (`dev_` keys and the Developer group) on Config, and the mod settings the port does not support yet on Mods; both start hidden.
+Settings has four tabs, switched with L and R: **Mods** for PC mod features (see [Mods tab](#mods-tab)),
+**Config** for the port's own settings, every key of the settings file by group, **Online** and **Update** (see
+[Updates](#updates)). Triangle shows or hides the dev settings (`dev_` keys and the Developer group) on Config, and the mod settings the port does not support yet on Mods; both start hidden.
+Cancel (Circle) and Save (START) each ask first, then return to the LiveArea. While Save writes, the PS button is off.
+
+### Online tab
+
+A green tick or a red cross before the tab's name says whether online play is ready, from the unsaved changes on
+the Mods and Config tabs too. The tab lists the changes online play needs (an update, mod values, mod downloads,
+configuration values; the right stick scrolls a long list) or says **Ready for online play** with the US server's ping.
+
+**Activate online capabilities** (Cross) makes the listed changes: it saves your unsaved changes, then downloads mod
+files and sets the mod and configuration values. When an update is needed the list has only the update; after it
+restarts the app, Settings carries on with whatever the new version needs. A failure says why and can be tried again.
+It holds **Run startup update check** and **Online features** (off: every online feature is off, the game plays
+offline). What online play needs comes with each build (`src/ug2/online_set.txt`); each update check saves the
+oldest online version and set the latest release publishes. See [docs/online-capable.md](docs/online-capable.md).
 
 ### Mods tab
 
-The start-up screen's Mods tab switches PC mod features the port has rebuilt itself, grouped by the mod they come
+The manager's Mods tab switches PC mod features the port has rebuilt itself, grouped by the mod they come
 from. Each feature keeps its setting in the mod's own settings file, shared with the PC game, so a PC mod
 user's file works as it is. The game is vanilla by default: with no settings file a mod is off, and a key (or section)
 missing from the file leaves the game as it is for that key, unlike the PC mod, which then uses its own default. Each
-row's default is the value that leaves the game unchanged; three Extra Options keys have none (`[LapControllers]
-Minimum`, `[Drift] MaximumMultiplier`, `[Gameplay] StartingCash`), so their first choice is Vanilla, which leaves the
-key out of the file. Without the file, Save creates it with every key at that vanilla value except the ones you
+row's default is the value that leaves the game unchanged; six Extra Options keys have none (`[LapControllers]
+Minimum`, `[OpponentControllers] Minimum`, `Maximum`, `MaximumLANPlayers`, `[Drift] MaximumMultiplier`, `[Gameplay]
+StartingCash`), so their first choice is Vanilla, which leaves the key out of the file. Without the file, Save creates it with every key at that vanilla value except the ones you
 changed; with an existing file only the changed keys are changed in place (Vanilla removes the key's line), every other
 line left as it was. Numbers step with Left and Right within the mod's range, Square sets a row back to vanilla, and
 holding Select does that for the whole tab.
@@ -123,7 +143,7 @@ The settings files are under the game folder, `ux0:data/NeedForSpeedUnderground2
 | Entry | Settings file | Needs |
 |-------|---------------|-------|
 | ExtraOptions 5.1.0.1340 by ExOpts Team: EU Car Content | `scripts/NFSU2ExtraOptionsSettings.ini`, `UnlockRegionalCars = 1` in `[Gameplay]` | `CARS/CORSA` and `CARS/PEUGOT106`, each with `GEOMETRY.BIN`, `TEXTURES.BIN`, `VINYLS.BIN` and `PARTS_ANIMATIONS.bin`, copied from a European PC copy of the game; switching it on offers to download them from MediaFire, via nfsmods.xyz (119 MB free space), or unpacks your own `Regional US and EU Cars.zip` (below) |
-| ExtraOptions 5.1.0.1340 by ExOpts Team: the options below | the same file, `[LapControllers]` `Minimum`, `Maximum`; `[Drift]` `MaximumMultiplier`, `PlusSign`, `ShowWithoutMultiplying`, `HideNiftyDriftMessages`; `[Menu]` `ShowOutrun`, `ShowSubs`, `ShowSpecialVinyls`, `AnyTrackInAnyRaceMode`, `FreeRunTrackSelect`, `OutrunTrackSelect`; `[Gameplay]` `EnableHiddenCameraModes`, `RemoveRaceBarriers`, `RemoveLockedAreaBarriers`, `ShowPercentOn1LapRaces`, `StartingCash`, `UnlockAllThings`, `NeonBrightness` | nothing more |
+| ExtraOptions 5.1.0.1340 by ExOpts Team: the options below | the same file, `[LapControllers]` `Minimum`, `Maximum`; `[OpponentControllers]` `Minimum`, `Maximum`, `KOEnabled`, `MaximumLANPlayers`; `[Drift]` `MaximumMultiplier`, `PlusSign`, `ShowWithoutMultiplying`, `HideNiftyDriftMessages`; `[Menu]` `ShowOutrun`, `ShowSubs`, `ShowSpecialVinyls`, `AnyTrackInAnyRaceMode`, `FreeRunTrackSelect`, `OutrunTrackSelect`; `[Gameplay]` `EnableHiddenCameraModes`, `RemoveRaceBarriers`, `RemoveLockedAreaBarriers`, `ShowPercentOn1LapRaces`, `StartingCash`, `UnlockAllThings`, `NeonBrightness` | nothing more |
 | NFSU/NFSU2 Visual Reputation Remover 1.1 by thelink2012: Visual Rating Removal | `scripts/NFSU2VitaNoVisualRep.ini`, `RemoveVisualRep = 1` in `[NFSU2]`; the mod has no settings file, so the port's own | nothing more |
 | Bayview Forever 0.2.9 by Broski280: one switch for the mod (off by default), then Virtual Garage, Endless Career (not used during an online session), Stage 6 Covers, Stage 6 Unique Parts, Racer AI Fixes with Disable Catch-Up, Respawn at Garage and every setting of those six | `scripts/BayviewForever.ini`, the PC mod's own file, plus the port's `Enabled = 1` in `[Vita]`, which the PC ignores. Unlike the other mods, a key the file leaves out takes the mod's shipped value, and Save's new file has the shipped values; nothing runs while `[Vita] Enabled` is off. Its drag steering, wheel, H-shifter, surround and particle fix keys are ignored, and so are its debug, log and test keys | nothing more; it keeps its own data in `BayviewForever/` in the game folder, as on the PC |
 | Bayview's Best Car Pack 2.0.1 by moses: Lexus GS300, Honda Civic Si (EG6), Infiniti FX45, Chevrolet Corvette (C5), a switch each, and Initially Unlocked for all four (off: each unlocks with its career race, the Civic from the start) | `mods/bayview.ini` (the chosen cars, Initially Unlocked); the launcher installs every car pack's chosen cars together into `mods/carpacks` on Save | switching the first car on offers to download the pack from MediaFire, via nfsmods.xyz, or unpacks your own `Bayview's_Best_Car_Pack_v2.0.1.zip` (below); NFSU2 Unlimiter's Body Shop icons download in their own step first |
@@ -167,7 +187,9 @@ cars) has `DisappearingWheelsFix` at 0 and the other three at 1.
 
 ### Settings file
 
-With nothing changed the game runs locked to 30 frames a second, in widescreen, with the touch screen as a replacement for a mouse.
+With nothing changed the game runs locked to 30 frames a second while driving and racing and at up to 60 in the menus,
+garage, shops and loading screens, in widescreen, with the touch screen as a replacement for a mouse. `frame_rate` sets
+the rate in game and `menu_frame_rate` the rate in the menus: 30, 60 or 0 (unlocked) each.
 
 Two fixes from NFSU2 Extra Options are always on and have no setting: cracked glass and other car damage show
 outside the crash camera too (DamageFix), and the Megalow performance shop shows its own scenery (MegalowPartsFix).
@@ -193,7 +215,7 @@ frame_rate=0
 
 Delete the file to get a fresh copy on the next start.
 
-The Language row of the start-up screen's Config tab picks the game's language: `default` is the game's own, or
+The Language row of the manager's Config tab picks the game's language: `default` is the game's own, or
 `french`, `german`, `italian`, `spanish`, `dutch`, `swedish`, `danish`, `korean`, `chinese` or `japanese`. It is kept
 in `registry.txt` (the `Language` value, which the game reads itself), not in the settings file. A language is used
 only if the game folder has its `LANGUAGES/<NAME>.BIN` and `memcard/LOCALE_<NAME>.loc`, copied from a PC copy of the
@@ -204,6 +226,24 @@ Settings that start with `dev_` are experiments that may change or go away.
 The first start writes graphics values tuned for the Vita. The game's own Display menu changes them, and they are
 kept between sessions. The resolution stays at 960x544.
 
+### Updates
+
+The updater is built only with the CMake option `NFSU_UPDATER` (off by default; see [Build options](#build-options)).
+The rest of this section describes such a build.
+
+The game itself never goes online. Settings' **Update** tab reads the signed update manifest of this project's latest
+GitHub release over HTTPS (when the Online or Update tab opens, at most once a minute; one check serves both). It
+shows the running version and either the check in progress, up to date, the error, or a newer version with its
+release notes and **Download**. It also shows the result of the last update. **Check for updates** on the LiveArea
+opens Settings on this tab.
+
+Download first saves any unsaved Mods and Config changes (if that fails it says why and installs nothing), then saves
+the update to `update/` in the game folder, checks its size and SHA-256 against the
+manifest, then installs a small helper app, **NFS Underground 2 Updater**, which installs the new version and removes
+itself. From Download until then the PS button and auto-suspend are off. Only the app is replaced: game files, saves
+and settings are not touched. If the install fails, the old version stays and the downloaded `NFSU2VITA.vpk` can be
+installed with VitaShell.
+
 ## Mods
 
 Existing PC mods will slowly be added to the port over its development.
@@ -212,7 +252,7 @@ Existing PC mods will slowly be added to the port over its development.
 
 With its settings file in place the game works as with Extra Options 5.1.0.1340 on the PC for the options in the Mods
 tab table, for each key the file has: a key that is missing leaves the game as it is, including the changes the mod
-would make whatever the key says (the lap limits, the drift multiplier's thresholds and score factor, the game region,
+would make whatever the key says (the lap and opponent limits, the drift multiplier's thresholds and score factor, the game region,
 the starting cash of a new career, the neon brightness). The hotkeys, the weather, sound and window options and the rest stay unsupported and are
 never read. The port changes the same game code and data the mod changes, and reads the values the same way: a key
 that is not a number takes the mod's code default, a decimal that is not a number reads as 0. `AnyTrackInAnyRaceMode`
@@ -273,7 +313,8 @@ ninja -C build-vita                                    # -> build-vita/NFSU2VITA
 | `src/platform/` | Vita backend: GXM renderer, audio, input, sync, logging |
 | `src/ug2/` | entry point, native replacements of game functions |
 | `src/mods/` | the PC mods, a folder each: settings, downloads, installers |
-| `src/launcher/` | the launcher (`eboot.bin`): starts the game, the settings manager, mod downloads |
+| `src/launcher/` | the tools app (`eboot.bin`): starts the game, the manager, mod downloads |
+| `src/updater/` | the tools app's updater and its helper app, NFSU2UPDT |
 | `shaders/` | Cg shaders and compiled binaries |
 | `tools/` | recompiler and build scripts |
 
@@ -288,7 +329,8 @@ example `-DDEV_SETTINGS=ON`.
 | `AUDIO_FAST_PATHS` | `ON` | Uses the native and NEON routines in the audio mixer. `OFF` uses the plain ones |
 | `RENDER_FAST_PATHS` | `ON` | Uses the fast paths of the Direct3D layer and the renderer. `OFF` uses the straightforward ones |
 | `DEV_SETTINGS` | `OFF` | For development: the settings file can switch each of these choices one by one, without a rebuild |
-| `NFSU_LAUNCHER` | `ON` | The VPK's `eboot.bin` is the launcher (start-up screen and settings manager) and the game is `game.bin`. `OFF` packs the game alone as `eboot.bin`. `build-vita/NFSU2VITA.self` is the game alone either way |
+| `NFSU_LAUNCHER` | `ON` | The VPK's `eboot.bin` is the tools app (starts the game; the LiveArea's manager and updater) and the game is `game.bin`. `OFF` packs the game alone as `eboot.bin`. `build-vita/NFSU2VITA.self` is the game alone either way |
+| `NFSU_UPDATER` | `OFF` | Builds the dormant updater: the LiveArea's **Check for updates**, Settings' Update tab, the start-up update check and the NFSU2UPDT helper app. `OFF` leaves all of them out; the LiveArea has **Mods** and **Settings** alone |
 | `DEV_TOOLS` | `OFF` | For development: compiles the diagnostics from `src/dev` (hitch log, mixer counters, benchmark figures, test driver, scene log). Releases do not include them |
 
 With `DEV_SETTINGS=OFF` the three choices are fixed when the program is compiled, and settings for them in the
@@ -308,6 +350,9 @@ With `DEV_TOOLS=OFF` the settings of those diagnostics (`hitch_log`, `dev_mixer_
   needs fixed; none of its code is used
 - [nfsu2-recompiled](https://github.com/codepdbh/nfsu2-recompiled): another recompilation of the same game, read as
   a reference for how the game works; none of its code is used
+- [PS Vita Alive](https://github.com/VegettoSan/PSVitaAlive) by VegettoSan: the self-update flow and the updater app
+- [vitacompanion](https://github.com/devnoname120/vitacompanion) by devnoname120, with VitaDeploy's package header by
+  [SKGleba](https://github.com/SKGleba): installing a package folder
 
 ## License
 

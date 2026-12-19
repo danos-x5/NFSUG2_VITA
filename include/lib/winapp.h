@@ -16,6 +16,16 @@
 namespace win32
 {
 
+#ifdef DEV_TOOLS
+// The last indirect-call targets of this thread, for the log of a call to address 0.
+struct RecentCalls
+{
+    x86::reg32 target[8];
+    unsigned   next;
+};
+inline thread_local RecentCalls t_recentCalls;
+#endif
+
 class WinApplication;
 class Mutex;
 
@@ -166,6 +176,21 @@ public:
     MethodPtr replaceMethod(x86::reg32 pointer, MethodPtr method);
     // Registered name of the method at a guest address, or nullptr.
     const char* getMethodName(x86::reg32 address) const;
+    // True when a method is registered at the address.
+    bool hasMethod(x86::reg32 address) const
+    {
+        const x86::reg32 mask = methodSlotCount() - 1;
+        for (x86::reg32 i = methodSlot(address); ; i = (i + 1) & mask)
+        {
+            if (m_methodSlots[i].address == address)
+                return address != 0;
+            if (m_methodSlots[i].address == 0)
+                return false;
+        }
+    }
+    // Notes a call to an address without a method, then traps.
+    [[noreturn]] void badCall(const x86::CPU* cpu, x86::reg32 address, const char* what, const void* caller)
+        __attribute__((cold, noinline));
 
     // A preempting thread (a timer callback, or a guest thread with a priority above normal, as Windows schedules
     // them) gets the execution lock at the next preemption point of the thread holding it.
@@ -193,10 +218,13 @@ public:
     inline void dynamic_call(uint32_t address, x86::CPU& cpu)
     {
         allowPreemption(cpu);
+#ifdef DEV_TOOLS
+        t_recentCalls.target[t_recentCalls.next++ & 7] = address;
+#endif
         // Linear probing leaves most displaced methods in the next slot; the table ends with an empty one.
         const MethodSlot* slot = &m_methodSlots[methodSlot(address)];
         const MethodPtr method = slot[0].address == address ? slot[0].method
-                               : slot[1].address == address ? slot[1].method : findMethod(address);
+                               : slot[1].address == address ? slot[1].method : findMethod(address, &cpu);
         method(this, cpu);
     }
 
@@ -212,7 +240,7 @@ private:
     // Home slot: the top bits of a multiplicative hash.
     x86::reg32 methodSlot(x86::reg32 address) const { return (address * MethodHashMultiplier) >> m_methodShift; }
     // Probes past the home slot; logs and traps if nothing is registered at the address.
-    MethodPtr findMethod(x86::reg32 address) const __attribute__((cold));
+    MethodPtr findMethod(x86::reg32 address, const x86::CPU* cpu) const __attribute__((cold));
     void insertMethod(x86::reg32 address, MethodPtr method);
     void growMethodTable();
     x86::reg32 methodSlotCount() const { return x86::reg32(m_methodSlots.size()) - 1; }

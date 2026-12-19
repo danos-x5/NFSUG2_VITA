@@ -1,6 +1,7 @@
 // Front-end state log (game state, boot flow, FEng commands per frame) and scripted pad input (boot_script, host runs).
 
 #include "frontend.h"
+#include "../roam/carunpack.h"
 #include "padrecord.h"
 
 #include <lib/controls.h>
@@ -227,7 +228,13 @@ void createFileHook(win32::WinApplication* app, x86::CPU& cpu)
     pf::logInfo("fe: open %s at frame %u", path.c_str(), unsigned(rc::ld32(FramesRendered)));
     if (win32::memlog::g_enabled.load(std::memory_order_relaxed) && isWorldLoad(path))
         win32::memlog::event("world load");
+#ifdef NFSU_ONLINE
+    const uint64_t part = roam::unpack::partBegin();
+#endif
     s_createFile(app, cpu);
+#ifdef NFSU_ONLINE
+    roam::unpack::partEnd(part, roam::unpack::PartOpen, 0);
+#endif
 }
 
 bool parseButton(const std::string& name, Press* press)
@@ -1078,7 +1085,7 @@ void hookFileOpens(win32::WinApplication& app)
 void configure(win32::WinApplication& app)
 {
     NFSU_DEV_SET(s_logState, NFSU_DEV_BOOL("fe_log", true));
-#ifdef DEV_SETTINGS
+#if defined(DEV_SETTINGS) || defined(NFSU_HOST_RELEASE_TEST)
     const std::string script = NFSU_DEV_STRING("boot_script", "");
     parseSteps(stepsText(NFSU_DEV_STRING("boot_steps", "")));
     if (!script.empty() || !s_steps.empty())
@@ -1089,7 +1096,7 @@ void configure(win32::WinApplication& app)
     }
 #endif
     s_moviesSkip = atof(pf::Config::getString("movies_skip", "0"));
-#ifdef DEV_SETTINGS
+#if defined(DEV_SETTINGS) || defined(NFSU_HOST_RELEASE_TEST)
     parseQuit(NFSU_DEV_STRING("boot_quit_after", ""));
     if (NFSU_DEV_BOOL("fe_msg", false))
         s_msgApp = &app;

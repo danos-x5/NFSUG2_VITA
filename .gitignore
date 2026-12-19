@@ -25,6 +25,8 @@ param.sfo
 *.DLL
 *.dat
 *.DAT
+# th0mk's flag pictures (flag-icons, MIT), no game asset
+!/src/roam/flags.dat
 *.bun
 *.BUN
 *.bin
@@ -74,3 +76,4 @@ __pycache__/
 
 # Estimator test fixtures
 !/tools/estimator/tests/data/**/*.log
+tools/native/carprof/zprof_tag.dylib

@@ -14,6 +14,11 @@
 #include <deque>
 #include <utility>
 
+#ifndef NFSU_CAR_JOBS_CORE
+#define NFSU_CAR_JOBS_CORE 1
+#endif
+static_assert(NFSU_CAR_JOBS_CORE == 1 || NFSU_CAR_JOBS_CORE == 2, "free roam's car jobs run on core 1 or 2");
+
 namespace pf { namespace jobs
 {
 
@@ -207,6 +212,51 @@ void start()
 #endif
 }
 
+#if NFSU_CAR_JOBS_CORE == 1
+#ifdef __vita__
+const int CarLaneMask = Thread::Cpu1;
+#else
+const int CarLaneMask = Thread::CpuDefault;
+#endif
+
+// Free roam's car tasks on core 1: below the render thread (64), above the network thread (96).
+struct CarLane
+{
+    LwMutex lock{"jobs_car"};
+    Semaphore wake{"jobs_car_wake", 0};
+    std::deque<std::pair<Task, void*>> tasks;   // guarded by lock
+    Thread thread{"jobs_car_core1", &entry, this, TaskPriority, WorkerStack, CarLaneMask};
+
+    CarLane()
+    {
+        thread.start();
+    }
+
+    static int entry(void* self)
+    {
+        if (perf::enabled())
+            perf::trackThread("jobs_car_core1");
+        static_cast<CarLane*>(self)->run();
+        return 0;
+    }
+
+    void run()
+    {
+        for (;;)
+        {
+            wake.wait();
+            std::pair<Task, void*> task;
+            {
+                LwLockGuard guard(lock);
+                task = tasks.front();
+                tasks.pop_front();
+            }
+            task.first(task.second);
+        }
+    }
+};
+#endif
+
 void join()
 {
     s_current.store(nullptr, std::memory_order_seq_cst);
@@ -277,6 +327,25 @@ void post(Task task, void* context)
         s_taskWake->post();
     else
         s_wake->post();
+}
+
+void postCar(Task task, void* context)
+{
+#if NFSU_CAR_JOBS_CORE == 1
+    static CarLane* const s_lane = new CarLane();
+    {
+        LwLockGuard guard(s_lane->lock);
+        s_lane->tasks.push_back(std::make_pair(task, context));
+    }
+    s_lane->wake.post();
+#else
+    post(task, context);
+#endif
+}
+
+bool carLane()
+{
+    return NFSU_CAR_JOBS_CORE == 1;
 }
 
 }}

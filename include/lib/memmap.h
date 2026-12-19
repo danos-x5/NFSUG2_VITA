@@ -51,6 +51,8 @@ public:
 
     x86::reg32 getBlockStart() const  { return s_addressOffset + m_block * 4096; }
     x86::reg32 getBlockSize() const   { return m_blockCount * 4096; }
+    // Frees the pages past size; false when size is larger.
+    bool shrink(x86::reg32 size);
 
     // split off: every Low block is placed lowest fit.
     static void init(x86::reg32 baseAddress, const std::vector<Section>& sections, bool split = true,
@@ -60,6 +62,8 @@ public:
     // True when [address, address + size) lies inside the guest address space.
     static bool isGuestRange(x86::reg32 address, x86::reg32 size);
     static void setReclaim(Reclaim reclaim);
+    // Tried after the reclaim and every area failed.
+    static void setLastResort(Reclaim lastResort);
     // Up to 4 reports.
     static void addReport(Report report);
     // Logs the request, free ranges, kinds, a usage map and the added reports.
@@ -73,6 +77,8 @@ public:
     };
     // The two areas of the split placement (all guest when split is off); takes the allocator lock briefly.
     static Usage usage();
+    // Runtime area's largest free range, KB; guest's when unsplit.
+    static x86::reg32 runtimeLargest();
 
     static void fillDebugGraph(x86::reg16* graph);
     static void fillDebugGraph(x86::reg32* graph);
@@ -101,6 +107,7 @@ private:
     static x86::reg32           s_runtimeStart; // first block of the runtime area
     static bool                 s_split;
     static Reclaim              s_reclaim;
+    static Reclaim              s_lastResort;
     static Mutex*               s_lock;
     static x86::reg32           s_liveCount;
 };

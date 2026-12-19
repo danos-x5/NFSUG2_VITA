@@ -963,8 +963,39 @@ void sub_721de6(win32::WinApplication* app, x86::CPU& cpu)
     }
 }
 
+// Drops queued notifications of streams gone (no object or no callback): the mixer queues outside the SND mutex.
+void pruneStaleNotifications()
+{
+    const x86::sreg32 count = x86::sreg32(rc::ld32(Notifications));
+    if (count <= 0)
+        return;
+    const reg32 n = std::min(reg32(count), NotifyCapacity);
+    reg32 kept = 0;
+    for (reg32 i = 0; i < n; ++i)
+    {
+        const reg32 slot = NotifyQueue + 8 * i;
+        const reg32 stream = rc::ld32(NotifyStreams + 4 * reg32(rc::ld16(slot + 2)));
+        if (!stream || !rc::ld32(stream + (rc::ld16(slot) ? 0x54 : 0x58)))
+            continue;
+        if (kept != i)
+        {
+            rc::st32(NotifyQueue + 8 * kept, rc::ld32(slot));
+            rc::st32(NotifyQueue + 8 * kept + 4, rc::ld32(slot + 4));
+        }
+        ++kept;
+    }
+    if (kept == reg32(count))
+        return;
+    static std::atomic<unsigned> s_dropped{0};
+    const unsigned total = s_dropped.fetch_add(unsigned(count) - kept) + unsigned(count) - kept;
+    if (total <= 8 || total % 1000 == 0)
+        pf::logInfo("audio: %u queued notification(s) of a stream gone dropped (%u so far)", unsigned(count) - kept, total);
+    rc::st32(Notifications, kept);
+}
+
 void notificationsBody(win32::WinApplication* app, x86::CPU& cpu)
 {
+    pruneStaleNotifications();
     const bool allowed = sndq::inlineAllowed();
     if (s_inlineNotifications && mixer::unlocked(cpu) && x86::sreg32(rc::ld32(Notifications)) > 0 && allowed
         && deliverChunkNotifications(app, cpu))

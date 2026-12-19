@@ -49,6 +49,7 @@ x86::reg32 MemMap::s_highFree = 0;
 x86::reg32 MemMap::s_runtimeStart = 0;
 bool MemMap::s_split = true;
 MemMap::Reclaim MemMap::s_reclaim = nullptr;
+MemMap::Reclaim MemMap::s_lastResort = nullptr;
 Mutex*     MemMap::s_lock = nullptr;
 x86::reg32 MemMap::s_liveCount = 0;
 
@@ -298,9 +299,14 @@ bool MemMap::place(x86::reg32 size, Placement placement)
         s_lock->unlock();
         if (s_reclaim && s_reclaim())
             continue;
-        if (!large || anywhere)
-            return false;
-        anywhere = true;
+        if (large && !anywhere)
+        {
+            anywhere = true;
+            continue;
+        }
+        if (s_lastResort && s_lastResort())
+            continue;
+        return false;
     }
     memset(s_blocks + m_block, 1, m_blockCount);
     markBlocks(m_block, m_blockCount, false);
@@ -332,9 +338,33 @@ MemMap::~MemMap()
     s_lock->unlock();
 }
 
+bool MemMap::shrink(x86::reg32 size)
+{
+    const x86::reg32 count = size / 4096 + (size % 4096 != 0);
+    if (m_block == x86::reg32(-1) || count == 0 || count > m_blockCount)
+        return false;
+    s_lock->lock();
+    const x86::reg32 tail = m_block + count, end = m_block + m_blockCount;
+    std::fill(s_owners + tail, s_owners + end, nullptr);
+    memset(s_blocks + tail, 0, end - tail);
+    markBlocks(tail, end - tail, true);
+    if (tail < s_lowFree)
+        s_lowFree = tail;
+    if (end > s_highFree)
+        s_highFree = end;
+    m_blockCount = count;
+    s_lock->unlock();
+    return true;
+}
+
 void MemMap::setReclaim(Reclaim reclaim)
 {
     s_reclaim = reclaim;
+}
+
+void MemMap::setLastResort(Reclaim lastResort)
+{
+    s_lastResort = lastResort;
 }
 
 static MemMap::Report s_reports[4];
@@ -486,6 +516,14 @@ MemMap::Usage MemMap::usage()
     u.runtimeLargest = runtime.largest * 4;
     u.runtimeRanges = runtime.count;
     return u;
+}
+
+x86::reg32 MemMap::runtimeLargest()
+{
+    s_lock->lock();
+    const FreeRanges f = freeRanges(s_split ? s_runtimeStart : 0, s_blockCount);
+    s_lock->unlock();
+    return f.largest * 4;
 }
 
 // Null for an address outside every block.

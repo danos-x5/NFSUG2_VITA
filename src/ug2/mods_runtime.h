@@ -49,6 +49,12 @@ const uint32_t AiListLength = 0x4feb9d;
 // ExtraOptions 5.1.0.1340 [LapControllers] Minimum, Maximum: the immediates the generated code reads (MOD_SWITCHES).
 const uint32_t LapMinimumBytes[5] = { 0x4b3d82, 0x4b3d9b, 0x4b3e7a, 0x4b3ee4, 0x4b3e9e };
 const uint32_t LapMaximumBytes[4] = { 0x4b3d86, 0x4b3d97, 0x4b3f30, 0x4b3f41 };
+// ExtraOptions 5.1.0.1340 [OpponentControllers] Minimum, Maximum, KOEnabled, MaximumLANPlayers: the immediates the
+// generated code reads (MOD_SWITCHES), and the LAN site's mod instruction mov al, v; nop; nop.
+const uint32_t OppMinimumByte = 0x4b3863;
+const uint32_t OppMaximumByte = 0x4b3834;
+const uint32_t OppKnockoutByte = 0x4b4075;
+const uint32_t LanPlayersCode = 0x4b31aa;
 // ExtraOptions 5.1.0.1340 [Drift] MaximumMultiplier: level limits, threshold table, sprint drift score factor.
 const uint32_t DriftLevelBytes[2] = { 0x56cc58, 0x56cc90 };
 const uint32_t DriftThresholds = 0x925004;
@@ -67,9 +73,9 @@ const uint32_t UnlockAllFlag = 0x838464;
 
 // The generated code's switches (MOD_SWITCHES in tools/recompiler/games/ug2.py) and the natives' state.
 extern bool euCarsAiList;
-extern bool exoLapLimits, exoDriftAxB, exoDriftPlus, exoDriftNifty, exoDriftLevels, exoShowOutrun, exoShowSubs,
-    exoAnyTrack, exoFreeRunSelect, exoOutrunSelect, exoVinyls, exoCameras, exoNeon, exoLapPercent,
-    exoStartingCash, exoUnlockAll, exoRaceBarriers, exoDriftFactor;
+extern bool exoLapLimits, exoOppMinimum, exoOppMaximum, exoOppKnockout, exoLanPlayers, exoDriftAxB, exoDriftPlus,
+    exoDriftNifty, exoDriftLevels, exoShowOutrun, exoShowSubs, exoAnyTrack, exoFreeRunSelect, exoOutrunSelect,
+    exoVinyls, exoCameras, exoNeon, exoLapPercent, exoStartingCash, exoUnlockAll, exoRaceBarriers, exoDriftFactor;
 extern int32_t exoStartingCashValue;
 // NFSU/NFSU2 Visual Reputation Remover 1.1 [NFSU2] RemoveVisualRep: on, and the executable's guard bytes match; read by
 // the call switch at 0x557EEB and the native 0x5234C0.

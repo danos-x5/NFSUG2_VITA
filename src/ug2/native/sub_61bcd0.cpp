@@ -1,7 +1,13 @@
-// RideInfo::UpdatePartsEnabled 0x61BCD0 (thiscall): NFSU2 Unlimiter's RideInfo_UpdatePartsEnabled, kit-named parts.
+// RideInfo::UpdatePartsEnabled 0x61BCD0 (thiscall): the game's own, and NFSU2 Unlimiter's RideInfo_UpdatePartsEnabled with
+// kit-named parts.
 
 #include "unlimiter_guest.h"
 #include "../mods_runtime.h"
+#include "../../dev/cartime.h"
+#include <native/carparts.h>
+#include <native/ridebuild.h>
+#include <native/shadow.h>
+#include <platform/switches.h>
 #include <cstdio>
 
 namespace ug2
@@ -251,11 +257,42 @@ bool Update::run()
 
 }
 
+namespace original
+{
+
+void body(win32::WinApplication*, x86::CPU& cpu)
+{
+    carparts::Ride ride = carparts::guestRide(cpu.ecx);
+    const carparts::Regs r = carparts::update(ride, carparts::gameCtx(), carparts::flowNow(), cpu.esp - 0x98, cpu.edx);
+    cpu.eax = r.eax;
+    cpu.ecx = r.ecx;
+    cpu.edx = r.edx;
+    cpu.esp += 4;
+}
+
+void declare(x86::CPU& cpu, shadow::Spans& spans)
+{
+    spans.push_back({cpu.ecx, 0x8f0, false});
+    spans.push_back({carparts::Pair, 8, false});
+}
+
+const shadow::Spec spec = {"sub_61bcd0", shadow::Eax | shadow::Ecx | shadow::Edx | shadow::Ebx | shadow::Esp | shadow::Ebp | shadow::Esi | shadow::Edi, 0, false, false, true};
+
+}
+
 void sub_61bcd0(win32::WinApplication* app, x86::CPU& cpu)
 {
+    dev::CarTime t(0x61bcd0);
     if (!modrt::unlExtraCustomization)
     {
-        sub_61bcd0_guest(app, cpu);
+        if (NFSU_NATIVE("sub_61bcd0_native"))
+        {
+            carparts::watch(app);
+            carparts::begin();
+            shadow::call(original::spec, app, cpu, original::body, sub_61bcd0_guest, original::declare);
+        }
+        else
+            sub_61bcd0_guest(app, cpu);
         return;
     }
     if (Update(app, cpu).run())

@@ -10,7 +10,18 @@ import make_diagrams as md
 import picture_layout as pl
 
 HERE = md.HERE
-GAME_DIR = "/Users/danuka/Downloads/Need_for_Speed_Underground_2_Win_Installed"
+
+
+def default_game_dir():
+    """NFSU2_GAME_DIR, else the build's build-game-dir.txt."""
+    if os.environ.get("NFSU2_GAME_DIR"):
+        return os.environ["NFSU2_GAME_DIR"]
+    saved = os.path.join(HERE, "..", "..", "build-game-dir.txt")
+    if os.path.isfile(saved):
+        return open(saved).read().strip()
+    sys.exit("make_readme_images.py: give the game folder, or set NFSU2_GAME_DIR")
+
+
 FONT = 'font-family="Helvetica Neue, Helvetica, Arial" font-style="italic" font-weight="bold"'
 PANEL, EDGE = "#16171a", "#3a3b42"
 HASH = {"Accelerate": 0x619b23b0, "Steer": 0x63aa639d, "Handbrake": 0xb70ff4a4, "Nitrous": 0x5e5c5f2e,
@@ -97,7 +108,7 @@ def save(img, path):
 
 
 def main():
-    game_dir = sys.argv[1] if len(sys.argv) > 1 else GAME_DIR
+    game_dir = sys.argv[1] if len(sys.argv) > 1 else default_game_dir()
     texts = game_texts(game_dir)
     with tempfile.TemporaryDirectory() as profile, tempfile.TemporaryDirectory() as tmp:
         save(joypad(texts, profile, tmp), os.path.join(HERE, "readme_controls_type1.png"))

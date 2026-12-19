@@ -85,8 +85,8 @@ std::vector<tracks::Variant> deriveVariants()
     int perDistrict[5] = {};
     for (const tracks::Variant& v : out)
         ++perDistrict[v.district];
-    log("Endless Career: %zu track variants from %d track records (by district %d %d %d %d %d)", out.size(), count,
-        perDistrict[0], perDistrict[1], perDistrict[2], perDistrict[3], perDistrict[4]);
+    log("Endless Career: %u track variants from %d track records (by district %d %d %d %d %d)", unsigned(out.size()),
+        count, perDistrict[0], perDistrict[1], perDistrict[2], perDistrict[3], perDistrict[4]);
     return out;
 }
 

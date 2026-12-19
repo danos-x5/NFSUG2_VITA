@@ -1,6 +1,9 @@
 // Start-up of the recompiled SPEED2.EXE: folders, its built-in bytes in the guest arena, the display, the guest
 // registry and file system, then the entry point.
 
+#ifdef NFSU_XYZ_ACCOUNTS
+#include "cloud_saves.h"
+#endif
 #include "visibility.h"
 #ifdef DEV_TOOLS
 #include "../dev/draw_objects.h"
@@ -19,14 +22,20 @@
 #include "music_decode.h"
 #include "default_cfg.h"
 #include "frontend.h"
+#include "guestmodule.h"
 #include "hitch.h"
+#include "speechload.h"
 #include "textures.h"
 #include <lib/memlog.h>
 #include "offload.h"
 #ifdef DEV_TOOLS
 #include "../dev/record_test.h"
+#include "../dev/winsock_test.h"
+#include "../dev/console.h"
 #endif
+#include "../roam/game.h"
 #include "scenery.h"
+#include "onlinemenu.h"
 #include "padbind.h"
 #include "textentry.h"
 #include "language.h"
@@ -354,6 +363,9 @@ int main(int argc, char** argv)
     win32::File::setDataDirectory((f.data + "/").c_str());
     win32::File::setCdDirectory((f.game + "/").c_str());
     win32::File::setOverlay(ug2::overlay::hostFiles());
+#ifdef NFSU_XYZ_ACCOUNTS
+    ug2::cloud::configureGame(f.data);
+#endif
     win32::registry::load(join(f.data, "registry.txt").c_str());
     ug2::language::configure(f.game);
     win32::kernel32::setModulePath(GuestExePath);
@@ -370,6 +382,10 @@ int main(int argc, char** argv)
                                   ug2::modrt::unlExtraCustomization);
         ug2::unlimiter::strings::install(app);
         ug2::carsound::configure(f.game, (new win32::MemMap(ug2::carsound::blockBytes()))->getBlockStart());
+#ifdef DEV_TOOLS
+        ug2::console::configure(app);
+#endif
+        ug2::guestmodule::install(&app, f.game);
         ug2::carorder::configure();
         ug2::bvf::configure(f.game);
         ug2::bvf::startStage6(app);
@@ -380,9 +396,11 @@ int main(int argc, char** argv)
         ug2::split::configure(app);
         ug2::sndq::configure(app);
         ug2::music::configure(app);
+        ug2::speechload::configure(app);
         ug2::boot::configure(app);
         ug2::textentry::configure(app);
         ug2::padbind::configure(app);
+        ug2::onlinemenu::configure(app);
         ug2::hitch::configure(app);
         ug2::textures::configure(app);
         win32::memlog::configure(ug2::frontend::frameCounter);
@@ -395,8 +413,11 @@ int main(int argc, char** argv)
             ug2::visibility::g_on = false;
         if (NFSU_DEV_BOOL("d3d_record_test", false))
             ug2::dev::recordTest();
+        if (NFSU_DEV_BOOL("winsock_test", false))
+            ug2::dev::winsockTest(app);
 #endif
         ug2::movies::configure(app);
+        roam::game::boot(f.game, &app);
         if (!win32::File::setCurrentDirectory(GuestGameFolder))
             pf::fatal("%s (the game folder) is missing", GuestGameFolder);
 #ifdef DEV_TOOLS

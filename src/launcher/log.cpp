@@ -4,6 +4,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 
 namespace pf
 {
@@ -11,9 +12,25 @@ namespace pf
 namespace
 {
 FILE* s_file = nullptr;
+#ifdef DEV_TOOLS
+LogTap s_tap = nullptr;
+#endif
 
 void write(const char* level, const char* fmt, va_list args)
 {
+#ifdef DEV_TOOLS
+    if (LogTap tap = s_tap)
+    {
+        char line[1024];
+        va_list copy;
+        va_copy(copy, args);
+        const int prefix = snprintf(line, sizeof(line), "%s", level);
+        const int body = vsnprintf(line + prefix, sizeof(line) - size_t(prefix), fmt, copy);
+        va_end(copy);
+        if (body >= 0)
+            tap(line, unsigned(std::min<size_t>(sizeof(line) - 1, size_t(prefix + body))));
+    }
+#endif
     if (!s_file)
         return;
     fputs(level, s_file);
@@ -54,5 +71,12 @@ void logError(const char* fmt, ...)
 void logDebug(const char*, ...)
 {
 }
+
+#ifdef DEV_TOOLS
+void logSetTap(LogTap tap)
+{
+    s_tap = tap;
+}
+#endif
 
 }

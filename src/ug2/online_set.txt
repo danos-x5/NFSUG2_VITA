@@ -1,0 +1,142 @@
+# What online needs, for this version. The build compiles it into game.bin and the configurator, and the VPK
+# carries it as app0:online_set.txt. Bump "set" whenever a rule changes: players on different sets cannot meet in the
+# lobby. "min" is the oldest version that plays online with this set (never newer than this build); the release's
+# update manifest publishes both (online_min, online_set).
+#
+# One line per mod setting the port reads:  <mod> | <setting> | <rule>
+#   any   no effect on online: ignored (either value is fine)
+#   on    must be on for online; Enable online capabilities turns it on and installs its files
+#   off   must be off for online; Enable online capabilities turns it off
+#   = N   a number setting must be N for online; Enable online capabilities sets it (a key left out of the
+#         mod's file counts as the mod's vanilla value, or its code default when it has none)
+#
+# Every setting of the Mods tab needs its line: a host test (tests/online.cpp) fails without one.
+# Settings the port does not read (most of ExtraOptions' ini, dropped-in ASI files) have no effect and are not listed.
+
+set 2
+min 0.9.8
+
+Extra Options 5.1.0.1340 | EU Car Content (Gameplay/UnlockRegionalCars)                  | on
+Extra Options 5.1.0.1340 | Minimum Laps (LapControllers/Minimum)                          | any
+Extra Options 5.1.0.1340 | Maximum Laps (LapControllers/Maximum)                          | any
+Extra Options 5.1.0.1340 | Minimum Opponents (OpponentControllers/Minimum)                | any
+Extra Options 5.1.0.1340 | Maximum Opponents (OpponentControllers/Maximum)                | any
+Extra Options 5.1.0.1340 | Lap KO Opponents (OpponentControllers/KOEnabled)               | any
+Extra Options 5.1.0.1340 | Maximum LAN Players (OpponentControllers/MaximumLANPlayers)    | any
+Extra Options 5.1.0.1340 | Maximum Drift Multiplier (Drift/MaximumMultiplier)             | = 5
+Extra Options 5.1.0.1340 | Drift Plus Sign (Drift/PlusSign)                               | any
+Extra Options 5.1.0.1340 | Drift Points as AxB (Drift/ShowWithoutMultiplying)             | any
+Extra Options 5.1.0.1340 | Hide Drift Messages (Drift/HideNiftyDriftMessages)             | any
+Extra Options 5.1.0.1340 | Outrun in Quick Race (Menu/ShowOutrun)                         | any
+Extra Options 5.1.0.1340 | Subtitles (Menu/ShowSubs)                                      | any
+Extra Options 5.1.0.1340 | Special Vinyls (Menu/ShowSpecialVinyls)                        | any
+Extra Options 5.1.0.1340 | Any Track in Any Mode (Menu/AnyTrackInAnyRaceMode)             | any
+Extra Options 5.1.0.1340 | Free Run Track Select (Menu/FreeRunTrackSelect)                | any
+Extra Options 5.1.0.1340 | Outrun Track Select (Menu/OutrunTrackSelect)                   | any
+Extra Options 5.1.0.1340 | Hidden Camera Modes (Gameplay/EnableHiddenCameraModes)         | any
+Extra Options 5.1.0.1340 | Remove Race Barriers (Gameplay/RemoveRaceBarriers)             | off
+Extra Options 5.1.0.1340 | Remove Locked Area Barriers (Gameplay/RemoveLockedAreaBarriers) | off
+Extra Options 5.1.0.1340 | Percent on 1-Lap Races (Gameplay/ShowPercentOn1LapRaces)       | any
+Extra Options 5.1.0.1340 | Starting Cash (Gameplay/StartingCash)                          | any
+Extra Options 5.1.0.1340 | Unlock All Things (Gameplay/UnlockAllThings)                   | any
+Extra Options 5.1.0.1340 | Neon Brightness (Gameplay/NeonBrightness)                      | any
+
+Visual Reputation Remover 1.1 | Visual Rating Removal (NFSU2/RemoveVisualRep)             | any
+
+# Set only by mod packages (every car pack writes its shipped values: Extra Customization on), never on the Mods tab:
+NFSU2 Unlimiter 3.1.1.1337 | Extra Customization (Main/EnableExtraCustomization)          | on
+NFSU2 Unlimiter 3.1.1.1337 | Disappearing Wheels Fix (Fixes/DisappearingWheelsFix)        | any
+NFSU2 Unlimiter 3.1.1.1337 | Cabin Neon Fix (Fixes/CabinNeonFix)                          | any
+NFSU2 Unlimiter 3.1.1.1337 | FNG Fix (Fixes/FNGFix)                                       | any
+
+# Car packs (mods/carpacks): every pack with all its cars, at this build's installer revisions in list.def's order, so
+# every player's car data is the same (online_set.cpp packUnmet); Initially Unlocked changes only your own career's unlocks:
+'Bayview's Best' Car Pack 2.0.1 | Initially Unlocked (Unlock/InitiallyUnlocked) | any
+'Bayview's Best' Car Pack 2.0.1 | Lexus GS300 (Cars/GS300)                  | on
+'Bayview's Best' Car Pack 2.0.1 | Honda Civic Si EG6 (Cars/CIVICEG)         | on
+'Bayview's Best' Car Pack 2.0.1 | Infiniti FX45 (Cars/INFIFX45)             | on
+'Bayview's Best' Car Pack 2.0.1 | Chevrolet Corvette C5 (Cars/CORVETTEC5)   | on
+
+# Bayview Forever: career features of each player's own (stage 6, garage, AI, prizes); no effect on races between players:
+Bayview Forever 0.2.9 | Bayview Forever (Vita/Enabled) | any
+Bayview Forever 0.2.9 | Virtual Garage (Features/VirtualGarage) | any
+Bayview Forever 0.2.9 | Endless Career (Features/EndlessCareer) | any
+Bayview Forever 0.2.9 | Stage 6 Covers (Features/Covers) | any
+Bayview Forever 0.2.9 | Racer AI Fixes (Features/RaceAI) | any
+Bayview Forever 0.2.9 | Stage 6 Unique Parts (Features/UniqueParts) | any
+Bayview Forever 0.2.9 | Respawn at Garage (Features/RespawnAtGarage) | any
+Bayview Forever 0.2.9 | Garage: Car Prices (VirtualGarage.Prices/Enabled) | any
+Bayview Forever 0.2.9 | Garage: Starter Car Price (VirtualGarage.Prices/Starter) | any
+Bayview Forever 0.2.9 | Garage: Stage 2 Car Price (VirtualGarage.Prices/Stage2) | any
+Bayview Forever 0.2.9 | Garage: Stage 3 Car Price (VirtualGarage.Prices/Stage3) | any
+Bayview Forever 0.2.9 | Garage: Stage 4 Car Price (VirtualGarage.Prices/Stage4) | any
+Bayview Forever 0.2.9 | Garage: Stage 5 Car Price (VirtualGarage.Prices/Stage5) | any
+Bayview Forever 0.2.9 | Garage: Rachel's 350Z and RX-8 (VirtualGarage.Rachel/Cars) | any
+Bayview Forever 0.2.9 | Garage: Rachel's Evo (VirtualGarage.Rachel/Evo) | any
+Bayview Forever 0.2.9 | Endless: Jackson Heights Races (EndlessCareer.Regions/JacksonHeights) | any
+Bayview Forever 0.2.9 | Endless: Beacon Hill Races (EndlessCareer.Regions/BeaconHill) | any
+Bayview Forever 0.2.9 | Endless: City Core Races (EndlessCareer.Regions/CityCore) | any
+Bayview Forever 0.2.9 | Endless: Coal Harbor Races (EndlessCareer.Regions/CoalHarbor) | any
+Bayview Forever 0.2.9 | Endless: Airport Races (EndlessCareer.Regions/Airport) | any
+Bayview Forever 0.2.9 | Endless: Race Length % (EndlessCareer.Laps/LengthScale) | any
+Bayview Forever 0.2.9 | Endless: Circuit Length % (EndlessCareer.Laps/CircuitScale) | any
+Bayview Forever 0.2.9 | Endless: URL Length % (EndlessCareer.Laps/URLScale) | any
+Bayview Forever 0.2.9 | Endless: Street X Length % (EndlessCareer.Laps/StreetXScale) | any
+Bayview Forever 0.2.9 | Endless: Drift Length % (EndlessCareer.Laps/DriftScale) | any
+Bayview Forever 0.2.9 | Endless: Sprint Length % (EndlessCareer.Laps/SprintScale) | any
+Bayview Forever 0.2.9 | Endless: Drag Length % (EndlessCareer.Laps/DragScale) | any
+Bayview Forever 0.2.9 | Endless: Circuit and URL Minutes (EndlessCareer.Laps/TargetMinutes) | any
+Bayview Forever 0.2.9 | Endless: Drift Minutes (EndlessCareer.Laps/DriftTargetMinutes) | any
+Bayview Forever 0.2.9 | Endless: Circuit Speed (m/s) (EndlessCareer.Laps/CircuitSpeed) | any
+Bayview Forever 0.2.9 | Endless: Speedway Speed (m/s) (EndlessCareer.Laps/SpeedwaySpeed) | any
+Bayview Forever 0.2.9 | Endless: Drift Speed (m/s) (EndlessCareer.Laps/DriftSpeed) | any
+Bayview Forever 0.2.9 | Endless: AI Car Level (EndlessCareer.AI/CarLevel) | any
+Bayview Forever 0.2.9 | Endless: AI Skill on Easy (EndlessCareer.AI/Easy) | any
+Bayview Forever 0.2.9 | Endless: AI Skill on Medium (EndlessCareer.AI/Medium) | any
+Bayview Forever 0.2.9 | Endless: AI Skill on Hard (EndlessCareer.AI/Hard) | any
+Bayview Forever 0.2.9 | Endless: Circuit AI Skill +/- (EndlessCareer.AI/CircuitOffset) | any
+Bayview Forever 0.2.9 | Endless: URL AI Skill +/- (EndlessCareer.AI/URLOffset) | any
+Bayview Forever 0.2.9 | Endless: Sprint AI Skill +/- (EndlessCareer.AI/SprintOffset) | any
+Bayview Forever 0.2.9 | Endless: Drag AI Skill +/- (EndlessCareer.AI/DragOffset) | any
+Bayview Forever 0.2.9 | Endless: Drift AI Skill +/- (EndlessCareer.AI/DriftOffset) | any
+Bayview Forever 0.2.9 | Endless: Street X AI Skill +/- (EndlessCareer.AI/StreetXOffset) | any
+Bayview Forever 0.2.9 | Endless: X Icon for New Tracks (EndlessCareer.Map/NewTrackX) | any
+Bayview Forever 0.2.9 | Endless: Money Pickups (EndlessCareer.Pickups/Enabled) | any
+Bayview Forever 0.2.9 | Endless: Cash per Pickup (EndlessCareer.Pickups/Cash) | any
+Bayview Forever 0.2.9 | Endless: Pickups per Win (EndlessCareer.Pickups/PerWin) | any
+Bayview Forever 0.2.9 | Endless: Pickup Spacing (m) (EndlessCareer.Pickups/MinSpacing) | any
+Bayview Forever 0.2.9 | Endless: Prize % (EndlessCareer.Rewards/Percent) | any
+Bayview Forever 0.2.9 | Endless: Circuit Prize (EndlessCareer.Rewards/Circuit) | any
+Bayview Forever 0.2.9 | Endless: Sprint Prize (EndlessCareer.Rewards/Sprint) | any
+Bayview Forever 0.2.9 | Endless: Drag Prize (EndlessCareer.Rewards/Drag) | any
+Bayview Forever 0.2.9 | Endless: Drift Prize (EndlessCareer.Rewards/Drift) | any
+Bayview Forever 0.2.9 | Endless: Street X Prize (EndlessCareer.Rewards/StreetX) | any
+Bayview Forever 0.2.9 | Endless: SUV Prize (EndlessCareer.Rewards/SUV) | any
+Bayview Forever 0.2.9 | Endless: URL Prize (EndlessCareer.Rewards/URL) | any
+Bayview Forever 0.2.9 | Endless: Sponsor Race Prize (EndlessCareer.Rewards/Sponsor) | any
+Bayview Forever 0.2.9 | Endless: Prize Growth per Win % (EndlessCareer.Rewards/GrowPerWin) | any
+Bayview Forever 0.2.9 | Endless: Prize Growth Limit % (EndlessCareer.Rewards/GrowMax) | any
+Bayview Forever 0.2.9 | Covers: Wins per Magazine (Covers.Earn/MagazineEveryWins) | any
+Bayview Forever 0.2.9 | Covers: Wins per DVD (Covers.Earn/DVDEveryWins) | any
+Bayview Forever 0.2.9 | Covers: Waiting per Car (Covers.Earn/MaxWaitingPerCar) | any
+Bayview Forever 0.2.9 | Covers: Text Message (Covers.Earn/Message) | any
+Bayview Forever 0.2.9 | Covers: Race to the Photographer (Covers.Earn/MagazineChallenge) | any
+Bayview Forever 0.2.9 | Covers: Cash per Star (Covers.Earn/CashPerStar) | any
+Bayview Forever 0.2.9 | Covers: Version Counter (Covers.Viewer/Counter) | any
+Bayview Forever 0.2.9 | Unique Parts: Outruns per Part (UniqueParts/OutrunsPerPart) | any
+Bayview Forever 0.2.9 | Unique Parts: Race to the Shop (UniqueParts/RaceToShop) | any
+Bayview Forever 0.2.9 | Unique Parts: Text Message (UniqueParts/Message) | any
+Bayview Forever 0.2.9 | Racer AI: Block Gap (m) (RaceAI/BlockMinGap) | any
+Bayview Forever 0.2.9 | Racer AI: No Blocks at Start (s) (RaceAI/BlockStartDelay) | any
+Bayview Forever 0.2.9 | Racer AI: Block Delay (s) (RaceAI/BlockDelay) | any
+Bayview Forever 0.2.9 | Racer AI: Pass Clearance (m) (RaceAI/PassClearGap) | any
+Bayview Forever 0.2.9 | Racer AI: May Block You (RaceAI/BlockPlayer) | any
+Bayview Forever 0.2.9 | Disable Catch-Up (RaceAI/DisableCatchUp) | any
+
+# The other car packs, as Bayview's Best's:
+Acura Integra Type-R (DC2) [Add-On] 1.1.5 | Acura Integra Type-R (DC2) (Cars/INTEGRA) | on
+Acura Integra Type-R (DC2) [Add-On] 1.1.5 | Initially Unlocked (Unlock/InitiallyUnlocked) | any
+Honda S2000 (AP1) [Add-On] 2.0.1 | Honda S2000 (AP1) (Cars/S2000) | on
+Honda S2000 (AP1) [Add-On] 2.0.1 | Initially Unlocked (Unlock/InitiallyUnlocked) | any
+Nissan Silvia (S15) [Add-On] 1.0 | Nissan Silvia (S15) (Cars/SILVIA) | on
+Nissan Silvia (S15) [Add-On] 1.0 | Initially Unlocked (Unlock/InitiallyUnlocked) | any

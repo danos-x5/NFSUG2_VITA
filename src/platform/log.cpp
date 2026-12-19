@@ -4,6 +4,7 @@
 #include <psp2/kernel/processmgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/io/fcntl.h>
+#include <psp2/rtc.h>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
@@ -20,6 +21,9 @@ static const char* s_logPath = nullptr;
 static SceUID      s_logMutex = -1;
 static bool        s_console = false;
 static bool        s_info = true;
+#ifdef DEV_TOOLS
+static LogTap      s_tap = nullptr;
+#endif
 
 // Deferred lines (logSetDeferred): kept here under s_logMutex and written by the writer thread. s_fileMutex is held
 // around file writes and taken before s_logMutex.
@@ -115,7 +119,7 @@ static void output(const char* text, unsigned length, bool now)
     }
 }
 
-static void writeLine(const char* level, const char* fmt, va_list args, bool now)
+static void writeLine(const char* level, const char* fmt, va_list args, bool now, bool file = true)
 {
     char buffer[1024];
     int prefix = snprintf(buffer, sizeof(buffer), "[%s] ", level);
@@ -127,7 +131,12 @@ static void writeLine(const char* level, const char* fmt, va_list args, bool now
         len = int(sizeof(buffer)) - 2;
     buffer[len++] = '\n';
     buffer[len] = 0;
-    output(buffer, unsigned(len), now);
+#ifdef DEV_TOOLS
+    if (LogTap tap = s_tap)
+        tap(buffer, unsigned(len));
+#endif
+    if (file)
+        output(buffer, unsigned(len), now);
 }
 
 void logInit(const char* logFilePath)
@@ -209,19 +218,35 @@ void logDebug(const char* fmt, ...)
 
 void logInfo(const char* fmt, ...)
 {
+#ifdef DEV_TOOLS
+    if (!s_info && !s_tap)
+        return;
+#else
     if (!s_info)
         return;
+#endif
     va_list args;
     va_start(args, fmt);
-    writeLine("info", fmt, args, false);
+    writeLine("info", fmt, args, false, s_info);
     va_end(args);
 }
 
 void logBlock(const char* text, unsigned length)
 {
+#ifdef DEV_TOOLS
+    if (LogTap tap = s_tap)
+        tap(text, length);
+#endif
     if (length)
         output(text, length, false);
 }
+
+#ifdef DEV_TOOLS
+void logSetTap(LogTap tap)
+{
+    s_tap = tap;
+}
+#endif
 
 void logBlockUnlocked(const char* text, unsigned length)
 {
@@ -233,6 +258,48 @@ void logBlockUnlocked(const char* text, unsigned length)
         sceIoWrite(file, text, length);
         sceIoClose(file);
     }
+}
+
+static void appendTo(const char* path, const char* text, unsigned length)
+{
+    const SceUID file = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (file >= 0)
+    {
+        sceIoWrite(file, text, length);
+        sceIoClose(file);
+    }
+}
+
+void logCrash(const char* text, unsigned length)
+{
+    if (!length)
+        return;
+    if (s_console)
+        sceClibPrintf("%.*s", int(length), text);
+    if (s_deferred && sceKernelTryLockMutex(s_fileMutex, 1) == 0)
+    {
+        writePending();
+        sceKernelUnlockMutex(s_fileMutex, 1);
+    }
+    logBlockUnlocked(text, length);
+    const char* slash = strrchr(s_logPathBuffer, '/');
+    if (!slash)
+        return;
+    char path[sizeof(s_logPathBuffer) + 16];
+    snprintf(path, sizeof(path), "%.*scrash.txt", int(slash + 1 - s_logPathBuffer), s_logPathBuffer);
+    SceDateTime now;
+    char head[96];
+    sceRtcGetCurrentClockLocalTime(&now);
+#ifdef NFSU_VERSION
+    const char* version = NFSU_VERSION;
+#else
+    const char* version = "?";
+#endif
+    const int n = snprintf(head, sizeof(head), "--- %s, %04u-%02u-%02u %02u:%02u:%02u\n", version, unsigned(now.year),
+                           unsigned(now.month), unsigned(now.day), unsigned(now.hour), unsigned(now.minute),
+                           unsigned(now.second));
+    appendTo(path, head, unsigned(n));
+    appendTo(path, text, length);
 }
 
 int logMutexId()

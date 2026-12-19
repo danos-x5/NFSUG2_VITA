@@ -10,6 +10,7 @@
 #include "binary/endscript.h"
 #include "binary/gcareer.h"
 #include "binary/lz.h"
+#include "lods/lods.h"
 #include "tpk/palette.h"
 #include <overlay.h>
 #include <platform/log.h>
@@ -365,12 +366,12 @@ private:
 // A file of the new install: bytes in memory, a mod file to copy or convert, or one the installed stack has.
 struct Staged
 {
-    enum Kind { Memory, Copy, Vinyl, Prior, Kept };   // Kept: a database the install serialises at the end
+    enum Kind { Memory, Copy, Vinyl, Geometry, Prior, Kept };   // Kept: a database the install serialises at the end
     std::string path;                           // as stored
     Kind kind = Memory;
     std::shared_ptr<Held> data;                 // Memory; null while a script has it loaded
-    std::string source;                         // Copy, Vinyl: the mod file; Prior: the installed file
-    uint64_t size = 0;                          // Vinyl: once converted
+    std::string source;                         // Copy, Vinyl, Geometry: the mod file; Prior: the installed file
+    uint64_t size = 0;                          // Vinyl, Geometry: once converted
     std::string sum;                            // a script's file: once written; Prior: as recorded
 };
 
@@ -492,6 +493,21 @@ private:
     std::vector<std::shared_ptr<bin::Database>> m_retired;          // replaced; a run may still hold one
 };
 
+// Every list.def pack with all its cars chosen.
+bool fullSet(const std::vector<Choice>& packs)
+{
+    for (const modreq::CarSet& set : modreq::carSets())
+    {
+        bool whole = false;
+        for (const Choice& c : packs)
+            if (c.pack && c.pack->name == set.name)
+                whole = c.cars.size() == c.pack->cars.size();
+        if (!whole)
+            return false;
+    }
+    return true;
+}
+
 class Install
 {
 public:
@@ -509,6 +525,8 @@ public:
         if (o.givenOrder)
             for (const Choice& c : o.packs)
                 order.push_back(c.pack ? c.pack->name : std::string());
+        else if (fullSet(o.packs))
+            pf::logInfo("carpack: every pack with all its cars: list.def's order, as online play needs");
         else if (overlay::readStamp(live, &installed, nullptr))
             for (const overlay::StampPack& p : installed.packs)
                 order.push_back(p.name);
@@ -552,6 +570,7 @@ public:
         return join(names);
     }
     bool vinyl(const std::string& source, const std::string& to, uint64_t* size, std::string* error);
+    bool lods(const std::string& source, const std::string& to, uint64_t* size, std::string* error);
 
     const Options& options;
     std::string staging, live;
@@ -641,11 +660,14 @@ bool Stage::content(const Staged& f, bin::Bytes* out, std::string* error)
                                   : (*error = "the database of " + f.path + " is gone", false);
     }
     case Staged::Vinyl:
+    case Staged::Geometry:
         break;
     }
     const std::string temp = m_install.staging + "/vinyls.tmp";
     uint64_t size = 0;
-    const bool ok = m_install.vinyl(f.source, temp, &size, error) && readFile(temp, out, error);
+    const bool ok = (f.kind == Staged::Vinyl ? m_install.vinyl(f.source, temp, &size, error)
+                                             : m_install.lods(f.source, temp, &size, error)) &&
+                    readFile(temp, out, error);
     remove(temp.c_str());
     return ok;
 }
@@ -696,7 +718,7 @@ bool Stage::claim(const std::string& key, const bin::Bytes& value, std::string* 
 bool Stage::same(const Staged& a, const Staged& b, std::string* error)
 {
     bin::Bytes one, two;
-    if (a.kind == Staged::Vinyl && b.kind == Staged::Vinyl && readFile(a.source, &one, error) &&
+    if (a.kind == b.kind && (a.kind == Staged::Vinyl || a.kind == Staged::Geometry) && readFile(a.source, &one, error) &&
         readFile(b.source, &two, error) && one == two)
         return true;
     return content(a, &one, error) && content(b, &two, error) && one == two;
@@ -970,8 +992,8 @@ bool Stage::copyToGame(const std::string& modPath, const std::string& gamePath, 
             pf::logError("carpack: %s copied as it is: %s", gamePath.c_str(), why.c_str());
     }
     const size_t slash = gamePath.find_last_of("/\\");
-    f.kind = lower(gamePath.substr(slash == std::string::npos ? 0 : slash + 1)) == "vinyls.bin" ? Staged::Vinyl
-                                                                                              : Staged::Copy;
+    const std::string file = lower(gamePath.substr(slash == std::string::npos ? 0 : slash + 1));
+    f.kind = file == "vinyls.bin" ? Staged::Vinyl : file == "geometry.bin" ? Staged::Geometry : Staged::Copy;
     f.size = from->size;
     if (!shared(gamePath, f, error))
         return false;
@@ -1015,6 +1037,51 @@ bool Install::vinyl(const std::string& source, const std::string& to, uint64_t* 
     timer.log("vinyls " + to.substr(staging.size() + 1), std::to_string(options.threads ? options.threads : 1) +
               " threads");
     *size = report.bytesAfter;
+    return true;
+}
+
+bool Install::lods(const std::string& source, const std::string& to, uint64_t* size, std::string* error)
+{
+    const Timer timer;
+    lods::Report report;
+    bool converted = false;
+    std::string why;
+    const float at = fraction;
+    const lods::Tick tick = [&](unsigned done, unsigned total) {
+        if (done % 32 == 0)
+            progress(at, "Making the car's distant models: " + std::to_string(done * 100 / (total ? total : 1)) + "%");
+        return !options.abort || !options.abort->load();
+    };
+    const std::string path = to.substr(staging.size() + 1);
+    // Port: deviation (user, 16 Dec 2026): a pack car whose models B to D copy A gets simpler ones made from A
+    if (!lods::lodFile(source, to, &converted, &report, &why, tick) || !converted)
+    {
+        remove(to.c_str());
+        if (why == "cancelled")
+            return (*error = "Cancelled.", false);
+        if (!why.empty())
+            pf::logError("carpack: %s copied as it is: %s", path.c_str(), why.c_str());
+        else if (report.solids)
+            pf::logInfo("carpack: %s keeps its models (%u solids, %.0f%% of the default kit copied)", path.c_str(),
+                        report.solids, 100.0 * report.kitCopied);
+        if (!copyFile(source, to, size))
+            return (*error = "cannot copy " + source, false);
+        return true;
+    }
+    struct stat info;
+    const uint64_t bytes = stat(to.c_str(), &info) == 0 ? uint64_t(info.st_size) : 0;
+    g_read += 2 * bytes;
+    g_written += bytes;
+    pf::logInfo("carpack: %s rebuilt (%s): %u of %u solids, triangles B %u -> %u, C %u -> %u, D %u -> %u, groups "
+                "B %u -> %u, C %u -> %u, D %u -> %u, %llu -> %llu bytes unpacked; %u kept%s%s", path.c_str(),
+                lods::conversion().c_str(), report.rebuilt, report.solids, report.trisBefore[0], report.trisAfter[0],
+                report.trisBefore[1], report.trisAfter[1], report.trisBefore[2], report.trisAfter[2],
+                report.groupsBefore[0], report.groupsAfter[0], report.groupsBefore[1], report.groupsAfter[1],
+                report.groupsBefore[2], report.groupsAfter[2], (unsigned long long)report.solidBytesBefore,
+                (unsigned long long)report.solidBytesAfter, report.kept, report.firstKept.empty() ? "" : ", first: ",
+                report.firstKept.c_str());
+    timer.log("lods " + path, std::to_string(report.rebuilt) + " solids");
+    *size = bytes;
     return true;
 }
 
@@ -1478,7 +1545,7 @@ bool Install::writeFiles(std::vector<std::string>* reused, std::string* error)
             reused->push_back(f.path);
             continue;
         }
-        if (!step((f.kind == Staged::Vinyl ? "convert " : "write ") + f.path, error))
+        if (!step((f.kind == Staged::Vinyl || f.kind == Staged::Geometry ? "convert " : "write ") + f.path, error))
             return false;
         progress(0.45f + 0.5f * float(double(done) / double(total ? total : 1)), "Writing the files");
         done += f.kind == Staged::Vinyl ? 8 * f.size : f.size;
@@ -1496,7 +1563,7 @@ bool Install::writeFiles(std::vector<std::string>* reused, std::string* error)
             if (!ok)
                 *error = "cannot copy " + f.source + " to " + f.path;
         }
-        else if (!vinyl(f.source, to, &f.size, error))
+        else if (f.kind == Staged::Geometry ? !lods(f.source, to, &f.size, error) : !vinyl(f.source, to, &f.size, error))
             return false;
         if (!ok)
         {

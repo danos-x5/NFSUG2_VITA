@@ -81,11 +81,17 @@ def switched(module, fn, function_names, ctx, i, ins, code, expected, switch):
     mctx = modswitch.ModCtx(fn, function_names)
     mod_lines = []
     used = {}
-    for j, m in switch.mods:
-        mctx.begin(j)
-        mctx.ins = m
-        mod_lines += ['// %s' % raw_bytes(m)] + instruction_code(mctx, j, m, expected)
-        used.setdefault(j, set()).update(mctx.used_slots)
+    for k, (j, m) in enumerate(switch.mods):
+
+        def generate(value=None):
+            n = m if value is None else switch.sentinel_mods[value]
+            mctx.begin(j)
+            mctx.ins = n
+            lines = instruction_code(mctx, j, n, expected)
+            used.setdefault(j, set()).update(mctx.used_slots)
+            return lines
+        code_lines = modswitch.value_lines(switch, generate) if k == switch.value_mod else generate()
+        mod_lines += ['// %s' % raw_bytes(m)] + code_lines
     for j in range(i, i + switch.span):
         if used.get(j, set()) != expected.get(j, set()):
             raise AssertionError('0x%x: the mod switch changes promoted stack slot accesses' % ins.address)

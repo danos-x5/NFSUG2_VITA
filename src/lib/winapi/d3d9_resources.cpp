@@ -5,13 +5,16 @@
 
 #include <winapi/d3d9_internal.h>
 #include <winapi/d3d9_probe.h>
+#include <lib/heap.h>
 #include <platform/cached.h>
 #include <platform/config.h>
 #include <platform/switches.h>
 #include <platform/gxm.h>
+#include <platform/jobs.h>
 #include <platform/log.h>
 #include <platform/perf.h>
 #include <platform/sync.h>
+#include <platform/texmem.h>
 #include <platform/time.h>
 #include <algorithm>
 
@@ -148,9 +151,14 @@ struct KeptLevels
                 KeptLevel* newer = level->newer;
                 if (pass == 1 || level->owner->m_lockCounts[level->index] < 2)
                 {
-                    // Uploads finish about in list order: newer ones are unfinished too.
+                    // Uploads finish about in list order: newer ones are unfinished too, but for the cars' lane.
                     if (!gpu().uploadDone(level->ticket))
-                        break;
+                    {
+                        if (!pf::jobs::carLane() || !pf::texmem::unshownCar(level->owner->m_storage->tag))
+                            break;
+                        level = newer;
+                        continue;
+                    }
                     drop(level, true);
                 }
                 level = newer;
@@ -164,17 +172,22 @@ struct KeptLevels
         pf::perf::uploadCache(bytes, count);
     }
 
+    // Kept texture levels first, then the heap's kept track block.
     static bool reclaim()
     {
         KeptLevels& k = get();
-        pf::LwLockGuard guard(k.mutex);
-        if (!k.oldest)
-            return false;
-        pf::logInfo("d3d9: guest memory exhausted, %u kept texture levels (%u bytes) dropped", k.count, k.bytes);
-        while (k.oldest)
-            k.drop(k.oldest, true);
-        k.report();
-        return true;
+        {
+            pf::LwLockGuard guard(k.mutex);
+            if (k.oldest)
+            {
+                pf::logInfo("d3d9: guest memory exhausted, %u kept texture levels (%u bytes) dropped", k.count, k.bytes);
+                while (k.oldest)
+                    k.drop(k.oldest, true);
+                k.report();
+                return true;
+            }
+        }
+        return heap::letGoKept();
     }
 };
 
@@ -184,6 +197,35 @@ void Texture::trimKept()
     pf::LwLockGuard guard(k.mutex);
     if (k.bytes > k.cap)
         k.trim();
+}
+
+uint32_t Texture::dropKeptFor(uint32_t largestKB)
+{
+    KeptLevels& k = KeptLevels::get();
+    pf::LwLockGuard guard(k.mutex);
+    const uint32_t before = k.bytes;
+    uint32_t largest = MemMap::runtimeLargest();
+    for (KeptLevel* level = k.oldest; level && largest < largestKB; )
+    {
+        KeptLevel* newer = level->newer;
+        if (gpu().uploadDone(level->ticket))
+        {
+            k.drop(level, true);
+            largest = MemMap::runtimeLargest();
+        }
+        level = newer;
+    }
+    if (k.bytes != before)
+        k.report();
+    return (before - k.bytes) / 1024;
+}
+
+namespace bridge
+{
+uint32_t freeRuntimeRoom(uint32_t largestKB)
+{
+    return Texture::dropKeptFor(largestKB);
+}
 }
 
 MemMap* Texture::takeKept(uint32_t index, uint32_t* ticket)
@@ -417,7 +459,12 @@ HRESULT Texture::lock(uint32_t face, uint32_t level, D3DLOCKED_RECT* locked, con
     else
     {
         memory = new MemMap(bytes, MemMap::High, pf::perf::AllocTextureLock);
-        if (m_written[index] && !(flags & D3DLOCK_DISCARD))
+        if (m_written[index] && !(flags & D3DLOCK_DISCARD) && bridge::g_rewritten != this && bridge::g_lazyReads && index == 0)
+        {
+            m_lazy = true;
+            bridge::lazyLocked(this, true);
+        }
+        else if (m_written[index] && !(flags & D3DLOCK_DISCARD) && bridge::g_rewritten != this)
         {
             const bool timed = pf::perf::timed();
             const uint32_t start = timed ? pf::perf::now() : 0;
@@ -460,8 +507,17 @@ HRESULT Texture::unlock(uint32_t face, uint32_t level)
         m_locks[index] = nullptr;
         return D3D_OK;
     }
+    if (m_lazy && index == 0)
+    {
+        bool unread;
+        delete detach(&m_tickets[0], &unread);
+        m_tickets[0] = 0;
+        return D3D_OK;
+    }
     if (!(m_lockFlags[index] & D3DLOCK_READONLY))
     {
+        while (m_reading.load(std::memory_order_acquire))
+            pf::sleepMs(1);
         ++bridge::g_hot.textureEpoch;
         const bool powerOfTwo = !(m_desc.width & (m_desc.width - 1)) && !(m_desc.height & (m_desc.height - 1));
         if (m_lockCounts[index] >= 2 && !m_desc.linear && m_locks.size() == 1 && !m_desc.target
@@ -470,7 +526,7 @@ HRESULT Texture::unlock(uint32_t face, uint32_t level)
             // Rewritten over and over: continue in linear storage, written with a row copy instead of a swizzle.
             render::TextureDesc desc = m_desc;
             desc.linear = true;
-            if (render::TextureStorage* streamed = gpu().createTexture(desc))
+            if (render::TextureStorage* streamed = gpu().createTexture(desc, &m_storage->tag))
             {
                 gpu().release(m_storage);
                 m_storage = streamed;
@@ -481,9 +537,9 @@ HRESULT Texture::unlock(uint32_t face, uint32_t level)
         // just below, so only textures with more levels or faces copy the old contents. Without a new copy the
         // level is written in place at once.
         bool async = asyncUploads();
-        if (gpu().busy(*m_storage))
+        if (gpu().busy(*m_storage) || m_storage->pool == pf::texmem::PoolHost)
         {
-            render::TextureStorage* fresh = gpu().createTexture(m_desc);
+            render::TextureStorage* fresh = gpu().createTexture(m_desc, &m_storage->tag);
             if (fresh)
             {
                 if (m_locks.size() > 1)
@@ -513,6 +569,72 @@ HRESULT Texture::unlock(uint32_t face, uint32_t level)
     keep(index, memory, m_tickets[index]);
     m_tickets[index] = 0;
     return D3D_OK;
+}
+
+MemMap* Texture::detach(uint32_t* ticket, bool* unread, uint32_t level)
+{
+    MemMap* memory = m_locks[level];
+    *ticket = m_tickets[level];
+    *unread = level == 0 && m_lazy;
+    if (*unread)
+    {
+        bridge::lazyLocked(this, false);
+        m_lazy = false;
+    }
+    m_locks[level] = nullptr;
+    m_tickets[level] = 0;
+    return memory;
+}
+
+MemMap* Texture::lockDetached(bool rewrite, uint32_t* ticket, bool* unread, uint32_t level)
+{
+    D3DLOCKED_RECT rect;
+    const Object* was = bridge::g_rewritten;
+    if (rewrite)
+        bridge::g_rewritten = this;
+    const HRESULT result = lock(0, level, &rect, nullptr, 0);
+    bridge::g_rewritten = was;
+    if (result != D3D_OK)
+        return nullptr;
+    return detach(ticket, unread, level);
+}
+
+void Texture::readLazy()
+{
+    m_lazy = false;
+    beginRead();
+    readDetached(m_locks[0]);
+}
+
+void Texture::readDetached(MemMap* memory)
+{
+    gpu().readTexture(m_storage, 0, 0, host(memory->getBlockStart()), texture::levelPitch(m_desc.format, m_desc.width, 0));
+    m_reading.fetch_sub(1, std::memory_order_release);
+}
+
+void Texture::attach(MemMap* memory, uint32_t ticket, bool written, uint32_t level)
+{
+    uint32_t keptTicket = 0;
+    if (MemMap* kept = takeKept(level, &keptTicket))
+    {
+        waitTicket(keptTicket);
+        delete kept;
+    }
+    if (m_locks[level])
+    {
+        waitTicket(ticket);
+        delete memory;
+        return;
+    }
+    if (!written)
+    {
+        keep(level, memory, ticket);
+        return;
+    }
+    m_locks[level] = memory;
+    m_tickets[level] = ticket;
+    m_lockFlags[level] = 0;
+    unlock(0, level);
 }
 
 HRESULT Texture::LockRect(WinApplication* app, x86::CPU& cpu, UINT level, D3DLOCKED_RECT* locked, const RECT* rect,
@@ -881,6 +1003,18 @@ HRESULT Buffer::Unlock(WinApplication* app, x86::CPU& cpu)
         return D3DERR_INVALIDCALL;
     if (--m_locks)
         return D3D_OK;
+#ifdef DEV_SETTINGS
+    struct Timed
+    {
+        uint64_t token;
+        uint32_t bytes;
+        ~Timed()
+        {
+            if (token && bridge::g_bufferEnd)
+                bridge::g_bufferEnd(token, bytes);
+        }
+    } timed{bridge::g_bufferBegin ? bridge::g_bufferBegin() : 0, m_lockSize};
+#endif
     if (s_unlockObserver && m_shadow)
         s_unlockObserver(guest(), m_shadow->getBlockStart() + m_lockOffset, m_lockSize);
     if (m_lockFlags & D3DLOCK_READONLY)

@@ -20,6 +20,8 @@ Kinds (GAME.MOD_SWITCHES entries: address, original bytes, the mod's bytes, flag
   (it may call guest functions below esp); the replaced instructions must not access a promoted slot.
 - value on a displacement: allowed for lea, and for a memory operand with no esp or ebp base or index (no promoted
   stack slot can move).
+- value on a flow switch (option 'value', other instructions): the one plain mod instruction with an immediate reads
+  it at run time from the patched guest bytes.
 """
 
 import re
@@ -42,6 +44,7 @@ class Switch:
         self.call = call            # C++ function of a call switch
         self.reads = reads          # registers it reads in cpu
         self.sentinel_mods = {}     # value switch: sentinel -> the instruction decoded with it
+        self.value_mod = None       # flow value switch: index in mods of the instruction holding the value
         self.writes = ()            # cave: registers the native writes
         self.targets = ()           # cave: (address, 'static' | 'dynamic' | 'next') it may continue at
         self.flags_read = ()        # cave: flags the replaced instructions read
@@ -302,15 +305,16 @@ def byte_switch(image, cs, fn, unit, address, patched, flag, option):
         fail(address, 'the mod\'s bytes do not decode up to 0x%x' % end)
     same = len(mods) == len(unit) and all(m.mnemonic == fn.instructions[j].mnemonic and m.size ==
                                           fn.instructions[j].size for j, m in mods)
-    if option == 'value':
-        if not (same and len(unit) == 1):
-            fail(address, 'a value switch must keep the instruction')
+    if option == 'value' and same and len(unit) == 1:
         return value_switch(image, cs, fn, unit[0], address, len(patched), mods[0][1], flag)
     if same and len(unit) == 1:
         operand_switch(fn, unit[0], address, mods[0][1])
         return Switch('operand', flag, unit[0], 1, mods)
     flow_switch(fn, unit, address, mods)
-    return Switch('flow', flag, unit[0], len(unit), mods)
+    switch = Switch('flow', flag, unit[0], len(unit), mods)
+    if option == 'value':
+        flow_value(cs, switch, address)
+    return switch
 
 
 def operand_switch(fn, i, address, mod):
@@ -356,6 +360,31 @@ def value_switch(image, cs, fn, i, address, size, mod, flag):
         operand_switch(fn, i, address, candidate)
         switch.sentinel_mods[sentinel] = candidate
     return switch
+
+
+def flow_value(cs, switch, address):
+    """The flow switch's one plain mod instruction with an immediate reads it from the guest bytes."""
+    held = [k for k, (_, m) in enumerate(switch.mods) if m.imm_size and not is_control(m)]
+    if len(held) != 1:
+        fail(address, 'a flow value switch needs one plain mod instruction with an immediate')
+    k = held[0]
+    mod = switch.mods[k][1]
+    offset, width = mod.imm_offset, mod.imm_size
+    raw = bytearray(mod.bytes)
+    probe = bytearray(raw)
+    probe[offset:offset + width] = (0x80 << (8 * (width - 1))).to_bytes(width, 'little')
+    decoded = next(cs.disasm(bytes(probe), mod.address))
+    signed = width < 4 and any((op.imm & 0xffffffff) >= 0x80000000 for op in decoded.operands
+                               if op.type == X.X86_OP_IMM)
+    switch.value = (mod.address + offset, width, signed)
+    switch.value_mod = k
+    for sentinel in sentinels(width):
+        data = bytearray(raw)
+        data[offset:offset + width] = sentinel.to_bytes(width, 'little')
+        candidate = next(cs.disasm(bytes(data), mod.address))
+        if candidate.mnemonic != mod.mnemonic or candidate.size != mod.size:
+            fail(address, 'the value changes the mod instruction')
+        switch.sentinel_mods[sentinel] = candidate
 
 
 def plain_memory(ins):
@@ -426,10 +455,12 @@ def flow_switch(fn, unit, address, mods):
 
 
 def defined_in_locals(fn, start, bit):
-    """Every path to start writes the register whole with no call or exit after: its local holds the value."""
+    """Every path to start writes the register whole, or starts at the entry with it live in (callers store it),
+    with no call or exit after: its local holds the value."""
+    entered = bool(fn.live_in[fn.entry] & (bit << REG_SHIFT))
     seen = set()
     stack = list(fn.pred[start])
-    if start == fn.entry:
+    if start == fn.entry and not entered:
         return False
     while stack:
         p = stack.pop()
@@ -439,7 +470,7 @@ def defined_in_locals(fn, start, bit):
         e = fn.effects[p]
         if e.reg_def & bit:
             continue
-        if fn.is_call(p) or e.boundary or fn.exits[p] or p == fn.entry:
+        if fn.is_call(p) or e.boundary or fn.exits[p] or (p == fn.entry and not entered):
             return False
         stack.extend(fn.pred[p])
     return True

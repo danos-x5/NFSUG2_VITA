@@ -63,9 +63,17 @@ def game_folder(given):
     return None
 
 
+def find_server(folder):
+    """server.dll in the game folder, whatever its letter case (EA's LAN server, translated as a second module)."""
+    for name in os.listdir(folder):
+        if name.lower() == 'server.dll':
+            return os.path.join(folder, name)
+    return None
+
+
 def generator_stamp(folder):
     """Fingerprint of everything the translated code depends on."""
-    files = [find_exe(folder)]
+    files = [find_exe(folder)] + ([find_server(folder)] if find_server(folder) else [])
     for root, _, names in os.walk(folder):
         if os.path.basename(root).upper() == 'MOVIES':
             continue
@@ -92,6 +100,24 @@ def python():
     return json.loads(named) if named else [sys.executable]
 
 
+def translate_server(folder):
+    """server.dll into generated/server when the game folder has the one the port knows; else none (the stand-in)."""
+    out = os.path.join(GENERATED, 'server')
+    server = find_server(folder)
+    if server:
+        step('Translating server.dll, the LAN server')
+        os.makedirs(out, exist_ok=True)
+        command = python() + [os.path.join(HERE, 'recompiler', 'generate.py'), '--game', 'ug2_server',
+                              '--binaries', os.path.dirname(server), '--out', out] + CODEGEN_OPTIONS
+        if run(command) == 0:
+            return
+        print('server.dll could not be translated: the game is built without LAN hosting.')
+    else:
+        print('No server.dll in the game folder: the game is built without LAN hosting.')
+    if os.path.isdir(out):
+        shutil.rmtree(out)
+
+
 def translate(folder, force):
     """Game code and effect tables, only when their inputs changed."""
     stamp_file = os.path.join(GENERATED, '.stamp')
@@ -105,6 +131,7 @@ def translate(folder, force):
                    '--binaries', folder, '--out', GENERATED] + CODEGEN_OPTIONS
         if run(command) != 0:
             sys.exit('Translating the game code failed.')
+        translate_server(folder)
         with open(stamp_file, 'w') as f:
             f.write(stamp + '\n')
     if changed or not os.path.isfile(FX_TABLES):
@@ -181,6 +208,15 @@ def main():
                  '-DVITASDK=' + vitasdk.replace('\\', '/'), '-DNFSU_LLVM=' + llvm.replace('\\', '/'),
                  '-DNFSU_VITA_PACKAGES=' + packages.replace('\\', '/')]
     configure.append('-DNFSU_PLAIN_ART=' + ('OFF' if use_art else 'ON'))
+    # ccache keeps compiled objects across build folders and worktrees. CCACHE_BASEDIR (the folder holding the
+    # worktrees) lets identical sources in different worktrees hit the same cache entries.
+    ccache = shutil.which('ccache')
+    if ccache:
+        configure += ['-DCMAKE_C_COMPILER_LAUNCHER=' + ccache, '-DCMAKE_CXX_COMPILER_LAUNCHER=' + ccache]
+        env.setdefault('CCACHE_BASEDIR', os.path.dirname(REPO))
+        print('ccache: %s (cache base %s)' % (ccache, env['CCACHE_BASEDIR']))
+    else:
+        print('ccache not found: building without a compiler cache (brew install ccache).')
     options = '\n'.join(configure + ['game art: %s' % use_art]) + '\n'
     options_file = os.path.join(build, 'build-options.txt')
     current = open(options_file, encoding='utf-8').read() if os.path.isfile(options_file) else ''

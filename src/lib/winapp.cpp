@@ -17,10 +17,13 @@
 #include <platform/config.h>
 #include <platform/switches.h>
 #include <platform/perf.h>
+#include <platform/stall.h>
 #include <platform/sync.h>
 #include <platform/time.h>
 #include <algorithm>
 #include <atomic>
+#include <cstdarg>
+#include <cstdio>
 #include <cstring>
 #include <vector>
 
@@ -112,18 +115,98 @@ void setForeignCodeResolver(ForeignCodeResolver resolver)
     s_foreignCodeResolver = resolver;
 }
 
-[[noreturn]] static void missingMethod(x86::reg32 address)
+namespace
 {
-    pf::logError("dynamic_call: no method registered at guest address 0x%08x", address);
+
+struct Note
+{
+    char text[3072];
+    unsigned used = 0;
+
+    __attribute__((format(printf, 2, 3))) void line(const char* fmt, ...)
+    {
+        static const char Prefix[] = "[error] bad guest call: ";
+        if (used + sizeof(Prefix) + 2 >= sizeof(text))
+            return;
+        memcpy(text + used, Prefix, sizeof(Prefix) - 1);
+        used += sizeof(Prefix) - 1;
+        va_list args;
+        va_start(args, fmt);
+        const int n = vsnprintf(text + used, sizeof(text) - used - 1, fmt, args);
+        va_end(args);
+        if (n > 0)
+            used = std::min<unsigned>(sizeof(text) - 2, used + unsigned(n));
+        text[used++] = '\n';
+    }
+};
+
+// Up to 16 words as " 01234567".
+void words(char* out, size_t size, const x86::reg32* w, unsigned count)
+{
+    size_t used = 0;
+    out[0] = 0;
+    for (unsigned i = 0; i < count && used + 10 < size; ++i)
+        used += size_t(snprintf(out + used, size - used, " %08x", unsigned(w[i])));
+}
+
+}
+
+void WinApplication::badCall(const x86::CPU* cpu, x86::reg32 address, const char* what, const void* caller)
+{
+    static std::atomic<bool> s_noted{false};
+    if (s_noted.exchange(true))
+        __builtin_trap();
+    Note note;
+    char list[200];
+    note.line("to 0x%08x, %s; host caller %p, thread %u%s; pf::stall::start at %p, code 0x%08x", unsigned(address),
+              what, caller, unsigned(Thread::currentThreadId()), cpu && usesContext(*cpu) ? " (holds the lock)" : "",
+              reinterpret_cast<void*>(&pf::stall::start), unsigned(pf::stall::codeBase()));
+    if (cpu)
+    {
+        note.line("eax %08x ecx %08x edx %08x ebx %08x esp %08x ebp %08x esi %08x edi %08x fs %08x; x87 depth %u",
+                  unsigned(cpu->eax), unsigned(cpu->ecx), unsigned(cpu->edx), unsigned(cpu->ebx), unsigned(cpu->esp),
+                  unsigned(cpu->ebp), unsigned(cpu->esi), unsigned(cpu->edi), unsigned(cpu->efs),
+                  unsigned(cpu->fpu.count));
+        x86::reg32 stack[16];
+        if (MemMap::isGuestRange(cpu->esp, sizeof(stack)))
+        {
+            memcpy(stack, g_guestBase + cpu->esp, sizeof(stack));
+            words(list, sizeof(list), stack, 16);
+            note.line("guest stack from esp (its [esp] is not the return address: calls do not store it):%s", list);
+            for (unsigned i = 0; i < 16; ++i)
+            {
+                if (const char* name = stack[i] ? getMethodName(stack[i]) : nullptr)
+                    note.line("[esp+0x%02x] %08x is %s", i * 4, unsigned(stack[i]), name);
+            }
+        }
+    }
+    uint32_t host[24];
+    if (const unsigned n = pf::stall::returnAddresses(host, 24))
+    {
+        words(list, sizeof(list), host, std::min(n, 16u));
+        note.line("host stack%s", list);
+    }
+#ifdef DEV_TOOLS
+    char ring[480];
+    size_t used = 0;
+    ring[0] = 0;
+    for (unsigned k = 1; k <= 8 && used + 60 < sizeof(ring); ++k)
+    {
+        const x86::reg32 t = t_recentCalls.target[(t_recentCalls.next - k) & 7];
+        const char* name = t ? getMethodName(t) : nullptr;
+        used += size_t(snprintf(ring + used, sizeof(ring) - used, " %08x%s%.40s", unsigned(t), name ? " " : "",
+                                name ? name : ""));
+    }
+    note.line("the last indirect calls, newest first (on the Vita one ring for every thread):%s", ring);
+#endif
+    pf::logCrash(note.text, note.used);
     __builtin_trap();
 }
 
 // Empty slots hold address 0, so only a call to guest address 0 reaches this.
 static void callAddressZero(WinApplication* application, x86::CPU& cpu)
 {
-    RC_USE(application);
-    RC_USE(cpu);
-    missingMethod(0);
+    application->badCall(&cpu, 0, "a null pointer", __builtin_return_address(0));
 }
 
 GenericResource::GenericResource()
@@ -300,7 +383,7 @@ void WinApplication::registerMethod(x86::reg32 pointer, Method method)
 
 MethodPtr WinApplication::replaceMethod(x86::reg32 pointer, MethodPtr method)
 {
-    const MethodPtr previous = findMethod(pointer);
+    const MethodPtr previous = findMethod(pointer, nullptr);
     insertMethod(pointer, method);
     return previous;
 }
@@ -311,7 +394,7 @@ const char* WinApplication::getMethodName(x86::reg32 address) const
     return it != m_methodNames.end() ? it->second.c_str() : nullptr;
 }
 
-MethodPtr WinApplication::findMethod(x86::reg32 address) const
+MethodPtr WinApplication::findMethod(x86::reg32 address, const x86::CPU* cpu) const
 {
     const x86::reg32 mask = methodSlotCount() - 1;
     for (x86::reg32 i = methodSlot(address); ; i = (i + 1) & mask)
@@ -324,7 +407,8 @@ MethodPtr WinApplication::findMethod(x86::reg32 address) const
             // Not cached: foreign code comes and goes with the data that holds it.
             if (const MethodPtr foreign = s_foreignCodeResolver ? s_foreignCodeResolver(address) : nullptr)
                 return foreign;
-            missingMethod(address);
+            const_cast<WinApplication*>(this)->badCall(cpu, address, "nothing registered there",
+                                                       __builtin_return_address(0));
         }
     }
 }

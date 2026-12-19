@@ -15,6 +15,10 @@ static const Kind B = Kind::Bool, I = Kind::Int, F = Kind::Float;
 
 OPTION(LapMinimum, "Minimum Laps", "LapControllers", "Minimum", I, "0", "0", "", 0, 127)
 OPTION(LapMaximum, "Maximum Laps", "LapControllers", "Maximum", I, "127", "127", "10", 0, 127)
+OPTION(OpponentMinimum, "Minimum Opponents", "OpponentControllers", "Minimum", I, "0", "0", "", 0, 5)
+OPTION(OpponentMaximum, "Maximum Opponents", "OpponentControllers", "Maximum", I, "5", "5", "", 0, 5)
+OPTION(OpponentKnockout, "Lap KO Opponents", "OpponentControllers", "KOEnabled", I, "5", "5", "3", 0, 5)
+OPTION(LanMaximumPlayers, "Maximum LAN Players", "OpponentControllers", "MaximumLANPlayers", I, "6", "6", "", 2, 6)
 OPTION(DriftMaximumMultiplier, "Maximum Drift Multiplier", "Drift", "MaximumMultiplier", I, "5", "5", "", 1, 9)
 OPTION(DriftPlusSign, "Drift Plus Sign", "Drift", "PlusSign", B, "0", "0", "0")
 OPTION(DriftShowWithoutMultiplying, "Drift Points as AxB", "Drift", "ShowWithoutMultiplying", B, "0", "0", "0")

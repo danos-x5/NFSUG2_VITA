@@ -7,6 +7,10 @@
 
 namespace ug2 { namespace mods {
 
+// ExtraOptions 5.1.0.1340 readme, "Lap and Opponent Controllers"
+static const char* const Opponents = "Maximum opponents are now limited with 5 instead of 3. (More than 6 players will "
+    "crash the game.) These options are valid for LAN races, too.";
+
 #define FEATURE(id, description, comment, overlap) { id, modreq::id, ExtraOptions, description, comment, { overlap } }
 
 Mod& ExtraOptionsMod()
@@ -24,10 +28,10 @@ Mod& ExtraOptionsMod()
         { "LapControllers", "Minimum", "0", true },
         { "LapControllers", "Maximum", "127", true },
         { "LapControllers", "KOEnabled", "5", false },
-        { "OpponentControllers", "Minimum", "0", false },
-        { "OpponentControllers", "Maximum", "5", false },
-        { "OpponentControllers", "KOEnabled", "5", false },
-        { "OpponentControllers", "MaximumLANPlayers", "6", false },
+        { "OpponentControllers", "Minimum", "0", true },
+        { "OpponentControllers", "Maximum", "5", true },
+        { "OpponentControllers", "KOEnabled", "5", true },
+        { "OpponentControllers", "MaximumLANPlayers", "6", true },
         { "Drift", "MaximumMultiplier", "5", true },
         { "Drift", "PlusSign", "0", true },
         { "Drift", "ShowWithoutMultiplying", "0", true },
@@ -95,6 +99,11 @@ Mod& ExtraOptionsMod()
                 "fewest laps in Quick Race and LAN options, 0 to 127", "lap_minimum"),
         FEATURE(LapMaximum, "You can have from 0 (which makes the race unlimited) to 127 (Really long races) laps.",
                 "most laps in Quick Race and LAN options, 0 to 127", "lap_maximum"),
+        // ExtraOptions 5.1.0.1340 [OpponentControllers] Minimum, Maximum, KOEnabled, MaximumLANPlayers
+        FEATURE(OpponentMinimum, Opponents, "fewest opponents in Quick Race, 0 to 5", "opponent_minimum"),
+        FEATURE(OpponentMaximum, Opponents, "most opponents in Quick Race, 0 to 5", "opponent_maximum"),
+        FEATURE(OpponentKnockout, Opponents, "opponents in a Lap KO Quick Race, 0 to 5", "opponent_knockout"),
+        FEATURE(LanMaximumPlayers, Opponents, "most players in a LAN race, 2 to 6", "lan_players"),
         // ExtraOptions 5.1.0.1340 [Drift] MaximumMultiplier, PlusSign, ShowWithoutMultiplying, HideNiftyDriftMessages
         FEATURE(DriftMaximumMultiplier, "The default value was x5. You can boost it up to x9, or use x1 for more "
                 "challenging drift races. Now with this hack, static drift scores in Heights Drift races are multiplied with "

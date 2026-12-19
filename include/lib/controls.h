@@ -92,6 +92,7 @@ struct PadSample
     static const int MaxTouches = 6;
     Touch       touches[MaxTouches];
     int         touchCount = 0;     // front panel touches
+    bool        touchCancelled = false;     // a missing touch was taken away, not lifted
 };
 
 PadSample readPad();
@@ -196,8 +197,15 @@ const float PanelWidth = 960.0f, PanelHeight = 544.0f;
 bool insidePolygon(const ZonePolygon& polygon, float x, float y);
 // HudZoneCount polygons by HudZone, kept by pointer; null for none.
 void setHudZones(const ZonePolygon* zones);
+#ifdef DEV_TOOLS
+const ZonePolygon* hudZones();      // remote console
+#endif
 // Bit per HudZone (1 << zone) tapped since the last call.
 uint32_t takeWorldRequests();
+// Select + Right presses in free roam since the last call: free roam's drift mode (free_roam_drift).
+int takeDriftPresses();
+// Drift chord on or off; online free roam's start sets it.
+void setDriftChord(bool on);
 
 // What the game gets from one PadSample.
 struct State

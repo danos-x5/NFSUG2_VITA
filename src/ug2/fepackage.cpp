@@ -996,6 +996,80 @@ int32_t Package::colourStartAlpha(size_t object, uint32_t script) const
     return -1;
 }
 
+namespace
+{
+const uint8_t PositionOffset = 7;
+
+bool positionTrack(const std::vector<Tag>& tags, size_t i)
+{
+    return i + 2 < tags.size() && tags[i].id == TagTrackInfo && tags[i].data.size() >= 2 && tags[i].data[0] == TrackVector &&
+           tags[i].data[1] == 12 && tags[i + 1].id == TagTrackOffset && tags[i + 1].data.size() >= 4 &&
+           get32(tags[i + 1].data.data()) == PositionOffset && tags[i + 2].id == TagKeys && tags[i + 2].data.size() >= 12;
+}
+}
+
+bool Package::position(size_t object, uint32_t script, float* x, float* y) const
+{
+    for (const Chunk& c : m_objects[object].chunks)
+    {
+        std::vector<Tag> tags;
+        if (c.id != IdScript || !readTags(c.data, &tags) || scriptName(tags) != script)
+            continue;
+        for (size_t i = 0; i + 2 < tags.size(); ++i)
+        {
+            if (!positionTrack(tags, i))
+                continue;
+            memcpy(x, &tags[i + 2].data[4], 4);
+            memcpy(y, &tags[i + 2].data[8], 4);
+            return true;
+        }
+    }
+    const Tag* data = findTag(object, 0x4153);
+    if (!data || data->data.size() < 4 * (PositionOffset + 2))
+        return false;
+    memcpy(x, &data->data[4 * PositionOffset], 4);
+    memcpy(y, &data->data[4 * PositionOffset + 4], 4);
+    return true;
+}
+
+int Package::movePosition(size_t object, float dx, float dy)
+{
+    auto shift = [dx, dy](std::vector<uint8_t>& d, size_t at)
+    {
+        float x, y;
+        memcpy(&x, &d[at], 4);
+        memcpy(&y, &d[at + 4], 4);
+        x += dx;
+        y += dy;
+        memcpy(&d[at], &x, 4);
+        memcpy(&d[at + 4], &y, 4);
+    };
+    if (Tag* data = findTag(object, 0x4153))
+    {
+        if (data->data.size() >= 4 * (PositionOffset + 2))
+            shift(data->data, 4 * PositionOffset);
+    }
+    int moved = 0;
+    for (Chunk& c : m_objects[object].chunks)
+    {
+        std::vector<Tag> tags;
+        if (c.id != IdScript || !readTags(c.data, &tags))
+            continue;
+        bool changed = false;
+        for (size_t i = 0; i + 2 < tags.size(); ++i)
+        {
+            if (!positionTrack(tags, i))
+                continue;
+            shift(tags[i + 2].data, 4);
+            changed = true;
+            ++moved;
+        }
+        if (changed)
+            c.data = writeTags(tags);
+    }
+    return moved;
+}
+
 bool Package::scriptEndPosition(size_t object, uint32_t script, float* x, float* y) const
 {
     for (const Chunk& c : m_objects[object].chunks)

@@ -52,6 +52,32 @@ std::vector<int> partners(const std::vector<CarType>& types, const std::vector<U
     return out;
 }
 
+std::vector<int> standIns(const std::vector<CarType>& types, const std::vector<Unlock>& unlocks, int region)
+{
+    static const char* const Pairs[][2] = { { "GS300", "IS300" }, { "CIVICEG", "MIATA" }, { "INFIFX45", "G35" },
+                                            { "CORVETTEC5", "IMPREZAWRX" }, { "INTEGRA", "3000GT" }, { "S2000", "RX8" },
+                                            { "SILVIA", "SUPRA" } };
+    std::vector<int> out = partners(types, unlocks, region);
+    for (size_t a = 0; a < types.size(); ++a)
+    {
+        if (!types[a].added)
+            continue;
+        if (!regionEvent(eventsOf(unlocks, types[a].hash), region))
+            out[a] = -1;
+        if (out[a] >= 0)
+            continue;
+        for (const auto& p : Pairs)
+            if (types[a].name == p[0])
+                for (size_t s = 0; s < types.size(); ++s)
+                    if (!types[s].added && types[s].name == p[1])
+                        out[a] = int(s);
+        for (size_t s = 0; s < types.size() && out[a] < 0; ++s)
+            if (!types[s].added && types[s].racer && types[s].suv == types[a].suv)
+                out[a] = int(s);
+    }
+    return out;
+}
+
 std::vector<int> ranks(const std::vector<CarType>& types, const std::vector<Unlock>& unlocks, int region)
 {
     const std::vector<int> partner = partners(types, unlocks, region);

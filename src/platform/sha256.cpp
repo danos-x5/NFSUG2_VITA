@@ -112,4 +112,24 @@ std::string Sha256::hex()
     return hex;
 }
 
+void Sha256::digest(uint8_t out[32])
+{
+    const uint64_t bits = m_total * 8;
+    m_block[m_used++] = 0x80;
+    if (m_used > 56)
+    {
+        memset(m_block + m_used, 0, sizeof(m_block) - m_used);
+        block(m_h, m_block);
+        m_used = 0;
+    }
+    memset(m_block + m_used, 0, 56 - m_used);
+    for (int i = 0; i < 8; ++i)
+        m_block[56 + i] = uint8_t(bits >> (56 - 8 * i));
+    block(m_h, m_block);
+    m_used = 0;
+    for (int i = 0; i < 8; ++i)
+        for (int j = 0; j < 4; ++j)
+            out[4 * i + j] = uint8_t(m_h[i] >> (24 - 8 * j));
+}
+
 }

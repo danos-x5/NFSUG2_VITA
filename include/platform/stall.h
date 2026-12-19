@@ -84,6 +84,11 @@ void stop();
 void addThread(int id, const char* name);
 void removeThread(int id);
 
+// Return addresses on the calling thread's stack, innermost first.
+unsigned returnAddresses(uint32_t* out, unsigned max);
+// Where the program's code was loaded (symbolize.py's bias); 0 unknown.
+uint32_t codeBase();
+
 }}
 
 #endif

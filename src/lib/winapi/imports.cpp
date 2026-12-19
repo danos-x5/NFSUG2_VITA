@@ -96,6 +96,41 @@
     X(ws2_32, WSAIoctl) X(ws2_32, WSACleanup) \
     X(d3d9, Direct3DCreate9)
 
+
+// Import table order of server.dll (115 functions), bound when the game loads it (src/ug2/guestmodule.cpp).
+#define NFSU_SERVER_IMPORTS(X) \
+    X(ws2_32, getsockopt) X(ws2_32, htonl) X(ws2_32, htons) X(ws2_32, ntohs) X(ws2_32, ntohl) \
+    X(ws2_32, WSACleanup) X(ws2_32, WSAIoctl) X(ws2_32, gethostname) X(ws2_32, gethostbyname) \
+    X(ws2_32, getsockname) X(ws2_32, select) X(ws2_32, recv) X(ws2_32, recvfrom) X(ws2_32, send) X(ws2_32, sendto) \
+    X(ws2_32, accept) X(ws2_32, listen) X(ws2_32, connect) X(ws2_32, bind) X(ws2_32, shutdown) \
+    X(ws2_32, closesocket) X(ws2_32, socket) X(ws2_32, ioctlsocket) X(ws2_32, setsockopt) X(ws2_32, WSAStartup) \
+    X(ws2_32, WSAGetLastError) X(kernel32, DeleteFileA) X(kernel32, SetEnvironmentVariableA) \
+    X(kernel32, CompareStringW) X(kernel32, CompareStringA) X(kernel32, SetEndOfFile) X(kernel32, HeapSize) \
+    X(kernel32, GetSystemInfo) X(kernel32, VirtualProtect) X(kernel32, GetLocaleInfoA) X(kernel32, GetStringTypeW) \
+    X(kernel32, GetStringTypeA) X(kernel32, SetStdHandle) X(kernel32, LoadLibraryA) X(kernel32, GetCPInfo) \
+    X(kernel32, GetOEMCP) X(kernel32, GetACP) X(kernel32, IsBadCodePtr) X(kernel32, IsBadReadPtr) \
+    X(kernel32, VirtualQuery) X(kernel32, SetFilePointer) X(kernel32, TerminateThread) \
+    X(kernel32, GetExitCodeThread) X(kernel32, ExitThread) X(kernel32, Sleep) X(kernel32, GetTickCount) \
+    X(kernel32, CloseHandle) X(kernel32, FileTimeToSystemTime) X(kernel32, FileTimeToLocalFileTime) \
+    X(kernel32, GetFileTime) X(kernel32, CreateFileA) X(kernel32, GetModuleFileNameA) X(kernel32, HeapAlloc) \
+    X(kernel32, GetProcessHeap) X(kernel32, HeapFree) X(kernel32, InterlockedDecrement) \
+    X(kernel32, InterlockedIncrement) X(kernel32, CreateThread) X(kernel32, InterlockedExchange) \
+    X(kernel32, GetModuleHandleA) X(kernel32, InitializeCriticalSection) X(kernel32, DeleteCriticalSection) \
+    X(kernel32, EnterCriticalSection) X(kernel32, GetCurrentThreadId) X(kernel32, LeaveCriticalSection) \
+    X(kernel32, SetThreadPriority) X(kernel32, GetLastError) X(kernel32, ReadFile) X(kernel32, WriteFile) \
+    X(kernel32, LCMapStringW) X(kernel32, MultiByteToWideChar) X(kernel32, LCMapStringA) \
+    X(kernel32, FlushFileBuffers) X(kernel32, IsBadWritePtr) X(kernel32, VirtualAlloc) \
+    X(kernel32, GetTimeZoneInformation) X(kernel32, UnhandledExceptionFilter) X(kernel32, SetHandleCount) \
+    X(kernel32, GetCurrentProcess) X(kernel32, VirtualFree) X(kernel32, HeapCreate) X(kernel32, HeapDestroy) \
+    X(kernel32, GetEnvironmentStringsW) X(kernel32, WideCharToMultiByte) X(kernel32, FreeEnvironmentStringsW) \
+    X(kernel32, GetEnvironmentStrings) X(kernel32, FreeEnvironmentStringsA) X(kernel32, GetStartupInfoA) \
+    X(kernel32, GetFileType) X(kernel32, GetSystemTimeAsFileTime) X(kernel32, RtlUnwind) X(kernel32, ExitProcess) \
+    X(kernel32, RaiseException) X(kernel32, GetCommandLineA) X(kernel32, GetVersionExA) X(kernel32, HeapReAlloc) \
+    X(kernel32, MoveFileA) X(kernel32, GetProcAddress) X(kernel32, TlsAlloc) X(kernel32, SetLastError) \
+    X(kernel32, TlsFree) X(kernel32, TlsSetValue) X(kernel32, TlsGetValue) X(kernel32, QueryPerformanceCounter) \
+    X(kernel32, GetCurrentProcessId) X(kernel32, SetUnhandledExceptionFilter) X(kernel32, TerminateProcess) \
+    X(kernel32, GetStdHandle) X(user32, MessageBoxA) X(netapi32, Netbios)
+
 namespace win32
 {
 
@@ -105,6 +140,20 @@ namespace win32
 static const ImportEntry s_imports[] = {
     NFSU_IMPORTS(NFSU_IMPORT_ENTRY)
 };
+
+static const ImportEntry s_serverImports[] = {
+    NFSU_SERVER_IMPORTS(NFSU_IMPORT_ENTRY)
+};
+
+const ImportEntry* serverImportsBegin()
+{
+    return s_serverImports;
+}
+
+const ImportEntry* serverImportsEnd()
+{
+    return s_serverImports + sizeof(s_serverImports) / sizeof(s_serverImports[0]);
+}
 
 const ImportEntry* importsBegin()
 {

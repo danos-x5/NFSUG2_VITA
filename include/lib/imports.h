@@ -17,6 +17,9 @@ struct ImportEntry
 // The import table of SPEED2.EXE, in file order.
 const ImportEntry* importsBegin();
 const ImportEntry* importsEnd();
+// The import table of server.dll, in file order.
+const ImportEntry* serverImportsBegin();
+const ImportEntry* serverImportsEnd();
 
 }
 

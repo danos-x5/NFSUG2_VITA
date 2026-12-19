@@ -9,6 +9,7 @@
 #include "../dev/screenshot.h"
 #include "game_folder.h"
 #endif
+#include "scene_rate.h"
 
 #include <platform/config.h>
 #include <platform/switches.h>
@@ -64,6 +65,7 @@ const reg32 PerfCount = 0x008383FC;
 const reg32 PerfEntrySize = 0x17C;
 const reg32 Kiosk = 0x008650B0;                // nonzero replaces the settings with the kiosk race's
 const reg32 PlayerCar = 0x007FAA48;            // car index, read by the profile defaults 0x5346F0 after GLOBALB
+const reg32 AiCar = 0x007FAA78;                // -1, or the car index 0x4FEAF0 gives every AI opponent (kiosk sets 0x13)
 const reg32 AudioEnable = 0x007FAAA8;          // read by InitAudio 0x4859B0 and the static initialiser 0x77ABE0
 const reg32 DrawHud = 0x007F91C4;              // gates UI drawing: 0x5378C0, 0x537930, 0x566400
 const reg32 CrowdEnable = 0x00870CD0;          // g_CrowdEnable, set at display init 0x5D24F0
@@ -139,6 +141,7 @@ struct Settings
 {
     int track = DefaultTrack;
     std::string car;
+    std::string aiCar;
     bool drag = false;
     bool drift = false;
     bool aiDriver = true;
@@ -290,6 +293,16 @@ void applyCar()
     }
     const int index = int(rc::ld32(PlayerCar));
     pf::logInfo("boot: player car %d (%s)", index, carName(index).c_str());
+#ifdef DEV_TOOLS
+    if (!s_settings.aiCar.empty())
+    {
+        const int ai = findCar(s_settings.aiCar);
+        if (ai >= 0)
+            set("AI car", AiCar, reg32(ai));
+        else
+            pf::logError("boot: boot_ai_car=%s is not a drivable car's name or index", s_settings.aiCar.c_str());
+    }
+#endif
 }
 
 // Runs the loader, then sets track, car and seed.
@@ -656,14 +669,6 @@ void queryPerformanceCounterHook(win32::WinApplication* app, x86::CPU& cpu)
 
 }
 
-// Removes the game's frame limiter wait: no minimum step and no maximum.
-void uncappedClockHook(win32::WinApplication* app, x86::CPU& cpu)
-{
-    s_queryPerformanceCounter(app, cpu);
-    rc::stf32(FrameMin, 0.0f);
-    rc::stf32(FrameMaxSixtieths, 1.0e6f);
-}
-
 // 1 while a particle batch is open (0x87074c).
 uint8_t particleTag()
 {
@@ -674,7 +679,9 @@ void configure(win32::WinApplication& app)
 {
     if (pf::render::particleTagNeeded())
         pf::render::g_drawTag = particleTag;
-    if (NFSU_DEV_BOOL("virtual_clock", false))
+    const bool virtualClock = NFSU_DEV_BOOL("virtual_clock", false);
+    scenerate::configure(app, !virtualClock);
+    if (virtualClock)
     {
         const reg32 import = rc::ld32(QueryPerformanceCounterSlot);
         s_mainThread = pf::Thread::currentId();
@@ -682,11 +689,6 @@ void configure(win32::WinApplication& app)
         pf::logInfo("boot: virtual clock on: %d ticks (1/%d s) per frame, set at each QueryPerformanceCounter "
                     "(0x%08X); world time held while a race loads", VirtualTicks, 1800 / VirtualTicks,
                     unsigned(import));
-    }
-    else if (pf::Config::getInt("frame_rate", 30) == 0)
-    {
-        s_queryPerformanceCounter = app.replaceMethod(rc::ld32(QueryPerformanceCounterSlot), uncappedClockHook);
-        pf::logInfo("boot: frame rate unlocked (frame_rate=0): the game's frame limiter wait is off");
     }
     if (!NFSU_DEV_BOOL("boot_race", false))
     {
@@ -709,6 +711,9 @@ void configure(win32::WinApplication& app)
                                                         : s_settings.url ? UrlTrack : s_settings.drag ? DragTrack
                                                         : s_settings.drift ? DriftTrack : DefaultTrack);
     s_settings.car = NFSU_DEV_STRING("boot_car", "");
+#ifdef DEV_TOOLS
+    s_settings.aiCar = NFSU_DEV_STRING("boot_ai_car", "");
+#endif
     s_settings.aiDriver = !s_settings.freeRoam && NFSU_DEV_BOOL("boot_ai_driver", true);
     s_settings.blindDrive = drive::available && s_settings.freeRoam && NFSU_DEV_BOOL("boot_drive", true);
     s_settings.seed = NFSU_DEV_BOOL("boot_seed", true);
@@ -723,7 +728,7 @@ void configure(win32::WinApplication& app)
     const int trafficLevel = s_settings.url ? 0
                              : std::min(std::max(NFSU_DEV_INT("boot_traffic_level", NFSU_DEV_BOOL("boot_traffic", false) ? 1 : 0), 0), 3);
     const bool traffic = trafficLevel > 0;
-    const int opponents = s_settings.freeRoam ? 0
+    const int opponents = s_settings.freeRoam ? std::min(std::max(NFSU_DEV_INT("boot_freeroam_opponents", 0), 0), MaxOpponents)
                           : std::min(std::max(NFSU_DEV_INT("boot_opponents", s_settings.url ? UrlOpponents : s_settings.drift ? DriftOpponents : 0), 0), MaxOpponents);
     pf::logInfo("boot: direct boot into %s (boot_race=off for the front end): track %d, %d laps, car %s, %s, "
                 "%d AI opponents, traffic %s, crowd %s, intro %s, HUD %s, audio %s, seed %s 0x%08X",

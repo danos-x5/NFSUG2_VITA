@@ -38,6 +38,17 @@ std::vector<Want> desired(const std::string& gameFolder, const mods::Values& val
     return out;
 }
 
+// Every pack with all its cars, as online play needs.
+bool fullSet(const std::vector<Want>& want)
+{
+    if (want.size() != packs().size())
+        return false;
+    for (size_t i = 0; i < want.size(); ++i)
+        if (want[i].mod != packs()[i] || want[i].cars.size() != want[i].mod->pack().cars.size())
+            return false;
+    return true;
+}
+
 // Save must install mods/carpacks anew.
 bool rebuild(const std::string& gameFolder, const std::vector<Want>& want)
 {
@@ -49,6 +60,9 @@ bool rebuild(const std::string& gameFolder, const std::vector<Want>& want)
     for (const Want& w : want)
         if (overlay::packCars(s.stamp, w.mod->pack().name) != w.cars)
             return true;
+    for (size_t i = 0; fullSet(want) && i < want.size(); ++i)
+        if (s.stamp.packs[i].name != want[i].mod->pack().name)
+            return true;
     return false;
 }
 
@@ -59,9 +73,11 @@ const PackMod* owner(const std::string& gameFolder, const mods::Values& values)
     for (const PackMod* mod : packs())
         if (!first && mod->chosen(gameFolder, values) != on(gameFolder, mod->pack().name))
             first = mod;
+    const std::vector<Want> want = desired(gameFolder, values);
+    if (!first && !want.empty() && fullSet(want) && rebuild(gameFolder, want))
+        first = want.front().mod;
     if (!first)
         return nullptr;
-    const std::vector<Want> want = desired(gameFolder, values);
     if (rebuild(gameFolder, want))
         for (const Want& w : want)
             if (!w.mod->data(gameFolder))

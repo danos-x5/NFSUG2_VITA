@@ -1,0 +1,2 @@
+// online_set.txt as a C string, made by cmake/sources.cmake (tests/run_host_tests.sh for the host tests).
+R"onlineset(@NFSU_ONLINE_SET_TEXT@)onlineset"

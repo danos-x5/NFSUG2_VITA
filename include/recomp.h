@@ -16,6 +16,15 @@ class WinApplication;
 namespace rc
 {
 
+#ifdef NFSU_STORE_WATCH
+// Audit builds only: records a thread's stores outside its range.
+extern thread_local bool t_watching;
+void watchStore(x86::reg32 address, x86::reg32 size);
+#define RC_WATCH(address, size) (rc::t_watching ? rc::watchStore((address), x86::reg32(size)) : (void)0)
+#else
+#define RC_WATCH(address, size) ((void)0)
+#endif
+
 // Host pointer of a guest address.
 inline x86::reg8* host(x86::reg32 address)
 {
@@ -30,6 +39,7 @@ inline bool repMove(bool df, x86::reg32 dst, x86::reg32 src, x86::reg32 count, x
         return false;
     if (dst > src && dst - src < bytes)
         return false;
+    RC_WATCH(dst, bytes);
     memmove(host(dst), host(src), size_t(bytes));
     return true;
 }
@@ -40,6 +50,7 @@ inline bool repStore(bool df, x86::reg32 dst, x86::reg32 count, x86::reg32 size,
     const x86::reg64 bytes = x86::reg64(count) * size;
     if (df || x86::reg64(dst) + bytes > 0x100000000ull)
         return false;
+    RC_WATCH(dst, bytes);
     x86::reg8* p = host(dst);
     const x86::reg8 b = x86::reg8(value);
     const bool uniform = size == 1 || (size == 2 ? x86::reg16(value) == x86::reg16(b * 0x101u)
@@ -142,6 +153,7 @@ inline T load(x86::reg32 address)
 template< typename T >
 inline void store(x86::reg32 address, T value)
 {
+    RC_WATCH(address, sizeof(T));
     memcpy(win32::g_guestBase + address, &value, sizeof(T));
 }
 
@@ -164,6 +176,7 @@ inline T loadAligned(x86::reg32 address)
 template< typename T >
 inline void storeAligned(x86::reg32 address, T value)
 {
+    RC_WATCH(address, sizeof(T));
     memcpy(__builtin_assume_aligned(win32::g_guestBase + address, 4), &value, sizeof(T));
 }
 
@@ -247,6 +260,7 @@ inline T sload(x86::reg8* base, x86::reg32 address)
 template< typename T >
 inline void sstore(x86::reg8* base, x86::reg32 address, T value)
 {
+    RC_WATCH(address, sizeof(T));
     memcpy(base + address, &value, sizeof(T));
 }
 

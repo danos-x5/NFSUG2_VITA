@@ -210,8 +210,8 @@ void afterProfileLoad(win32::WinApplication* app, x86::CPU& cpu)
     if (out.sideChanged && side.empty())
         pf::logInfo("cars: profile %s: no car kept aside, %s%s deleted", name.c_str(), name.c_str(), Extension);
     else if (out.sideChanged)
-        pf::logInfo("cars: profile %s: %zu car%s kept in %s%s", name.c_str(), side.size(), side.size() == 1 ? "" : "s",
-                    name.c_str(), Extension);
+        pf::logInfo("cars: profile %s: %u car%s kept in %s%s", name.c_str(), unsigned(side.size()),
+                    side.size() == 1 ? "" : "s", name.c_str(), Extension);
 }
 
 }}

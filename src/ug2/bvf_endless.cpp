@@ -211,7 +211,7 @@ bool Endless::setRaces(uint8_t* races, int count, const char* strings, int strin
     for (int k = 0; k < KindCount; ++k)
         if (!m_level[k][1])
             m_level[k][1] = m_level[k][0];
-    std::string line = format("%d races, %zu race spots; carriers:", count, m_markers.size());
+    std::string line = format("%d races, %u race spots; carriers:", count, unsigned(m_markers.size()));
     for (int f = 0; f < tracks::FamilyCount; ++f)
         line += format(" %s %d", tracks::FamilyNames[f], carriers[f]);
     log(line);
@@ -256,7 +256,7 @@ std::string Endless::rotationText() const
             text += format("done %d%c\n", m_variants[v].track, m_variants[v].reverse ? 'R' : 'F');
     for (size_t i = 0; i < m_pickupDone.size(); ++i)
         if (m_pickupDone[i])
-            text += format("pickup %zu\n", i);
+            text += format("pickup %u\n", unsigned(i));
     return text;
 }
 

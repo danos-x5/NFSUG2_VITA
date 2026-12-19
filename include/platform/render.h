@@ -12,6 +12,7 @@
 // Coordinates follow Direct3D: clip space z in [0, 1], window y down, pixel centres at integer coordinates (the
 // devices add the half pixel). Matrices are Direct3D row-vector matrices, stored as 4 rows of float4.
 
+#include <platform/texmem.h>
 #include <platform/texture.h>
 #include <atomic>
 #include <cstddef>
@@ -47,6 +48,8 @@ struct TextureStorage : Resource
     // Smallest alpha of each level as last written (2D textures that are not targets), 0 while unknown. Set by the
     // write before its uploads decrement.
     std::atomic<uint8_t> levelAlpha[16] = {};
+    texmem::Tag tag;                    // whom it was made for (the memory log's split)
+    uint8_t     pool = texmem::PoolCdram;
 };
 
 struct DepthStorage : Resource

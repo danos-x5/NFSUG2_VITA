@@ -600,7 +600,7 @@ void garageAfterProfileLoad()
         return;
     s_garage->discard();
     s_garage->setProfile(profile());
-    log("Virtual Garage: profile %s, %zu stored cars", profile().c_str(), s_garage->list().size());
+    log("Virtual Garage: profile %s, %u stored cars", profile().c_str(), unsigned(s_garage->list().size()));
 }
 
 }

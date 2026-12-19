@@ -286,10 +286,11 @@ void showCounter(win32::WinApplication* app, x86::CPU& cpu, reg32 screen)
     const Texts& t = texts(language());
     char text[160];
     if (counter == 2)
-        snprintf(text, sizeof(text), " ^ %s ^%s %d/%zu  %s", localized(app, cpu, BackText).c_str(), t.photo,
-                 s_viewer.at + 1, s_viewer.versions.size(), t.upDown);
+        snprintf(text, sizeof(text), " ^ %s ^%s %d/%u  %s", localized(app, cpu, BackText).c_str(), t.photo,
+                 s_viewer.at + 1, unsigned(s_viewer.versions.size()), t.upDown);
     else
-        snprintf(text, sizeof(text), "%s %d/%zu  %s", t.photo, s_viewer.at + 1, s_viewer.versions.size(), t.upDown);
+        snprintf(text, sizeof(text), "%s %d/%u  %s", t.photo, s_viewer.at + 1, unsigned(s_viewer.versions.size()),
+                 t.upDown);
     call(app, cpu, 0x535fe0, { guestText(TextCounter, text) }, object);
     rc::st32(object + 0x1c, rc::ld32(object + 0x1c) | 2);
 }

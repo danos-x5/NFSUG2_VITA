@@ -718,7 +718,7 @@ const char* const CloudSavesHelp = "Off: your usual save. On: your online save, 
 #endif
 const char* const StartOfflineLabel = "Play offline and don't show this message again";
 const char* const StartSettingsLabel = "Online settings";
-const char* const StartFootnote = "Online setup can be done any time from the Live Area -> Settings";
+const char* const StartFootnote = "Online setup can be done any time from the Live Area -> Mods";
 
 // The car packs' start-up screen: what it says, then the packs' titles.
 std::vector<std::string> packStartLines(const std::vector<std::string>& packs);

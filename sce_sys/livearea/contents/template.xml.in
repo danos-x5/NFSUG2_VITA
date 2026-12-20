@@ -17,15 +17,6 @@
       </text>
     </liveitem>
   </frame>
-  <frame id="frame2">
-    <liveitem>
-      <target>psla:-config</target>
-      <image align="center" valign="top">config.png</image>
-      <text align="center" valign="top" margin-top="124" text-align="center" word-wrap="off" ellipsis="on">
-        <str size="22" color="#ffffff" bold="on" shadow="on">Settings</str>
-      </text>
-    </liveitem>
-  </frame>
   <!-- updater -->
   <frame id="frame3">
     <liveitem>

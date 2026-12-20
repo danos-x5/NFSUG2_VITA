@@ -515,7 +515,6 @@ add_custom_command(OUTPUT "${NFSU_VPK}"
           -a "${NFSU_ART_DIR}/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png"
           -a "${NFSU_TEMPLATE}=sce_sys/livearea/contents/template.xml"
           ${NFSU_VPK_UPDATE_ART}
-          -a "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/config.png=sce_sys/livearea/contents/config.png"
           -a "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/mods.png=sce_sys/livearea/contents/mods.png"
           -a "${CMAKE_SOURCE_DIR}/src/ug2/online_set.txt=online_set.txt"
           ${NFSU_VPK_GAME}
@@ -524,7 +523,6 @@ add_custom_command(OUTPUT "${NFSU_VPK}"
           -s "${NFSU_SFO}" -b "${NFSU_VPK_EBOOT}" "${NFSU_VPK}"
   DEPENDS "${NFSU_SFO}" "${NFSU_SELF}" "${NFSU_LAUNCH_SELF}" "${NFSU_TEMPLATE}" "${NFSU_ART_DIR}/icon0.png"
           "${NFSU_ART_DIR}/livearea/contents/bg.png" "${NFSU_ART_DIR}/livearea/contents/startup.png"
-          "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/config.png"
           "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/mods.png" ${NFSU_VPK_HELPER_DEPENDS}
           "${CMAKE_SOURCE_DIR}/src/ug2/online_set.txt"
           ${NFSU_VIS_TABLES}

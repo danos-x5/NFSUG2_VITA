@@ -92,15 +92,15 @@ The rear touch pad is split into four quadrants: L2 and R2 at the top, L3 and R3
 
 ## Settings
 
-### LiveArea: Mods, Settings, Check for updates
+### LiveArea: Mods, Check for updates
 
 Start on the game's LiveArea starts the game; before it, the launcher checks for updates for a few seconds at most
 (**Run startup update check**, see [Online tab](#online-tab)). When online play is not available it says why once,
 with Start for the Online tab and Circle to play offline and never see it again. The LiveArea also has **Mods** (Settings opened on
-its Mods tab), **Settings** (opened on its Config tab) and **Check for updates** (opened on its Update tab); these are the only ways to change the settings or to
+its Mods tab; L and R switch to Config and Online) and **Check for updates** (opened on its Update tab); these are the only ways to change the settings or to
 update. Leaving one with Cancel returns to the LiveArea; Save starts the game. Close the game first: while it runs, the system brings the game to the front instead.
 The updater is dormant for now: builds without `NFSU_UPDATER` (the default) have no **Check for updates**, no start-up
-check and no Update tab, so the LiveArea has **Mods** and **Settings** alone.
+check and no Update tab, so the LiveArea has **Mods** alone.
 
 The VPK holds two programs: `eboot.bin`, a small tools app with Settings and the updater, and `game.bin`, the game.
 

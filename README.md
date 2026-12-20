@@ -98,7 +98,7 @@ Start on the game's LiveArea starts the game; before it, the launcher checks for
 (**Run startup update check**, see [Online tab](#online-tab)). When online play is not available it says why once,
 with Start for the Online tab and Circle to play offline and never see it again. The LiveArea also has **Mods** (Settings opened on
 its Mods tab), **Settings** (opened on its Config tab) and **Check for updates** (opened on its Update tab); these are the only ways to change the settings or to
-update. Each returns to the LiveArea when you leave it. Close the game first: while it runs, the system brings the game to the front instead.
+update. Leaving one with Cancel returns to the LiveArea; Save starts the game. Close the game first: while it runs, the system brings the game to the front instead.
 The updater is dormant for now: builds without `NFSU_UPDATER` (the default) have no **Check for updates**, no start-up
 check and no Update tab, so the LiveArea has **Mods** and **Settings** alone.
 
@@ -107,7 +107,8 @@ The VPK holds two programs: `eboot.bin`, a small tools app with Settings and the
 Settings has four tabs, switched with L and R: **Mods** for PC mod features (see [Mods tab](#mods-tab)),
 **Config** for the port's own settings, every key of the settings file by group, **Online** and **Update** (see
 [Updates](#updates)). Triangle shows or hides the dev settings (`dev_` keys and the Developer group) on Config, and the mod settings the port does not support yet on Mods; both start hidden.
-Cancel (Circle) and Save (START) each ask first, then return to the LiveArea. While Save writes, the PS button is off.
+Cancel (Circle) and Save and play (START) each ask first; then Cancel returns to the LiveArea and Save and play
+saves and starts the game. While Save writes, the PS button is off.
 
 ### Online tab
 

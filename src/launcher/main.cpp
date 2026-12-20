@@ -392,14 +392,15 @@ struct FileMarker : cfgui::ActivationMarker
     }
 };
 
-void configure(Screen& screen, const std::string& configPath, const std::string& text, pf::cfgfile::FileState state,
+// True when Save closed it and wrote everything.
+bool configure(Screen& screen, const std::string& configPath, const std::string& text, pf::cfgfile::FileState state,
                const std::string& url, cfgui::Tab tab = cfgui::Tab::Mods, bool continueActivation = false,
                const std::vector<int>& packUpdate = {})
 {
     if (!screen.open())
     {
         pf::logError("launcher: no memory for the screen");
-        return;
+        return false;
     }
     std::string registryText;
     if (pf::cfgfile::readText((ug2::gameFolder() + "/registry.txt").c_str(), &registryText) != pf::cfgfile::FileState::Readable)
@@ -476,9 +477,9 @@ void configure(Screen& screen, const std::string& configPath, const std::string&
     }
 #endif
     if (outcome == cfgui::Outcome::SaveAndClose)
-        launcher::save(ui, configPath, state, ug2::gameFolder());
-    else
-        pf::logInfo("launcher: closed without saving");
+        return launcher::save(ui, configPath, state, ug2::gameFolder());
+    pf::logInfo("launcher: closed without saving");
+    return false;
 }
 
 #ifdef NFSU_UPDATER
@@ -884,6 +885,19 @@ void startupCloud(Screen& screen, const std::string& configPath)
 }
 #endif
 
+// The start-up screens, then the game: Start on the LiveArea, and Save in Settings.
+[[noreturn]] void play(Screen& screen, const std::string& configPath, const std::string& url)
+{
+#ifdef NFSU_MOD_DOWNLOAD
+    startupPacks(screen, configPath, url);
+#endif
+    startupOnline(screen, configPath, url);
+#ifdef NFSU_XYZ_ACCOUNTS
+    startupCloud(screen, configPath);
+#endif
+    startGame(screen);
+}
+
 // Which LiveArea item opened the app; AppUtil stays up.
 launcher::Mode launchMode(std::string* detail)
 {
@@ -940,14 +954,7 @@ int main()
             pf::cfgfile::find(cfg, "update_url", &value) && !value.empty())
             url = value;
 #endif
-#ifdef NFSU_MOD_DOWNLOAD
-        startupPacks(screen, configPath, url);
-#endif
-        startupOnline(screen, configPath, url);
-#ifdef NFSU_XYZ_ACCOUNTS
-        startupCloud(screen, configPath);
-#endif
-        startGame(screen);
+        play(screen, configPath, url);
     }
     startLog();
     power_lock_init();
@@ -968,11 +975,15 @@ int main()
     case launcher::Mode::Config:
     case launcher::Mode::Mods:
     case launcher::Mode::Update:
-        configure(screen, configPath, text, state, url, launcher::settingsTab(mode));
+        if (configure(screen, configPath, text, state, url, launcher::settingsTab(mode)))
+            play(screen, configPath, url);
         break;
     case launcher::Mode::Updated:
         if (FileMarker::present())
-            configure(screen, configPath, text, state, url, cfgui::Tab::Online, true);
+        {
+            if (configure(screen, configPath, text, state, url, cfgui::Tab::Online, true))
+                play(screen, configPath, url);
+        }
         else
             updated(screen);
         break;

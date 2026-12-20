@@ -397,7 +397,7 @@ void description(Configurator::Painter& p, const std::string& text, uint32_t col
 
 Rect buttonRect(int which)
 {
-    const int w = 176, between = 20;
+    const int w = 240, between = 20;
     return Rect{ (Width - 2 * w - between) / 2 + which * (w + between), ButtonsTop, w, ButtonHeight };
 }
 
@@ -447,7 +447,7 @@ void Configurator::draw(Canvas& canvas, const Font& font) const
         break;
     case Screen::ConfirmSave:
         drawManager(p);
-        drawPopup(p, "Save these mod and configuration changes?");
+        drawPopup(p, "Save these changes and start the game?");
         break;
     case Screen::Closed:
         break;
@@ -569,7 +569,7 @@ void Configurator::drawManager(Painter& p) const
         const int left = r.x, buttonWidth = r.w;
         const bool focused = onButtons() && m_buttonFocus == b;
         p.roundRect(left, ButtonsTop, buttonWidth, ButtonHeight, 10, focused ? Bar : Panel);
-        const std::string label = b ? "Save" : "Cancel";
+        const std::string label = b ? "Save and play" : "Cancel";
         const int iconWidth = b ? p.textWidth("START", FontSmall) + 14 : 22;
         const int contentX = left + (buttonWidth - iconWidth - 10 - p.textWidth(label, FontNormal)) / 2;
         if (b)
@@ -726,7 +726,7 @@ void Configurator::drawConfigRows(Painter& p) const
     }
     p.rect(0, DescriptionTop - 4, Width, 1, Rule);
     if (onButtons())
-        description(p, m_buttonFocus ? "Save: write the changes to NeedForSpeedUnderground2.cfg and close."
+        description(p, m_buttonFocus ? "Save: write the changes to NeedForSpeedUnderground2.cfg and start the game."
                                      : "Cancel: close without saving the changes.", Grey);
     else if (activateRow(sel))
         description(p, "Activate online capabilities: makes the changes listed above. Your unsaved changes are saved "
@@ -776,7 +776,7 @@ std::vector<Configurator::PanelLine> Configurator::panelLines(const Painter& p, 
             lines.push_back({ line, color, indent });
     };
     if (buttons)
-        add(m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and close."
+        add(m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and start the game."
                           : "Cancel: close without saving the changes.", Grey, 0);
     if (!mod)
         return lines;
@@ -1379,7 +1379,7 @@ void Configurator::drawUpdate(Painter& p) const
     }
     p.rect(0, DescriptionTop - 4, Width, 1, Rule);
     if (onButtons())
-        description(p, m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and close."
+        description(p, m_buttonFocus ? "Save: write the changes (cfg and mod settings files) and start the game."
                                      : "Cancel: close without saving the changes.", Grey);
     else
         description(p, "Download: save any changes, fetch the update from the server, install it, and then return to "

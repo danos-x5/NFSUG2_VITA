@@ -316,13 +316,13 @@ void Configurator::applyDefaults()
     {
         for (Row& row : m_rows)
             if (row.setting && tabShows(row))
-                row.current = pf::defaultText(*row.setting);
+                setValue(row.current, pf::defaultText(*row.setting));
     }
     else
     {
         for (Mod& mod : m_mods)
             if (mod.view.supported)
-                mod.current = resetOf(mod.view);
+                setValue(mod.current, resetOf(mod.view));
     }
 }
 
@@ -553,11 +553,11 @@ void Configurator::changeValue(int direction, int steps)
         Mod& mod = m_mods[modAt(index)];
         if (mod.view.kind != ModKind::Bool)
         {
-            mod.current = steppedValue(mod.view, mod.current, direction, steps);
+            setValue(mod.current, steppedValue(mod.view, mod.current, direction, steps));
             return;
         }
         const bool on = mod.current == "0";
-        mod.current = on ? "1" : "0";
+        setValue(mod.current, on ? "1" : "0");
         if (m_files)
             sendValues();
         const bool files = m_files && mod.view.id >= 0;
@@ -579,14 +579,14 @@ void Configurator::changeValue(int direction, int steps)
             m_askDownload = true;
             return;
         }
-        mod.current = "0";
+        setValue(mod.current, "0");
         if (m_files)
             sendValues();
         return;
     }
     Row& row = configRow(index);
     const Setting& s = *row.setting;
-    std::string& value = row.current;
+    std::string value = row.current;
     switch (s.type)
     {
     case SettingType::Bool:
@@ -640,6 +640,7 @@ void Configurator::changeValue(int direction, int steps)
     case SettingType::String:
         break;
     }
+    setValue(row.current, value);
 }
 
 void Configurator::resetValue()
@@ -651,12 +652,12 @@ void Configurator::resetValue()
     {
         Mod& mod = m_mods[modAt(index)];
         if (mod.view.supported)
-            mod.current = resetOf(mod.view);
+            setValue(mod.current, resetOf(mod.view));
         return;
     }
     Row& row = configRow(index);
     if (row.setting->type != SettingType::String)
-        row.current = pf::defaultText(*row.setting);
+        setValue(row.current, pf::defaultText(*row.setting));
 }
 
 bool Configurator::repeat(uint32_t held, uint32_t button, uint64_t nowUs)
@@ -849,7 +850,7 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         m_packStarted = true;
         for (Mod& mod : m_mods)
             if (std::find(m_packUpdate.begin(), m_packUpdate.end(), mod.view.id) != m_packUpdate.end())
-                mod.current = "1";
+                setValue(mod.current, "1");
         return beginSave();
     }
     switch (m_screen)
@@ -933,7 +934,7 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         if (m_component && (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed ||
                             phase == ModFiles::Phase::Cancelled))
         {
-            m_files->finish();
+            finishFiles();
             if (phase != ModFiles::Phase::Failed)
                 return resume();
             m_error = "Files for " + m_prerequisite.name + ": " + m_progress.error +
@@ -945,7 +946,7 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         if (m_saving && (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed ||
                          phase == ModFiles::Phase::Cancelled))
         {
-            m_files->finish();
+            finishFiles();
             m_saving = false;
             if (phase == ModFiles::Phase::Done)
             {
@@ -959,7 +960,7 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         }
         if (phase == ModFiles::Phase::Done && m_files->requirementsMet(m_mods[m_download].view.id))
         {
-            m_files->finish();
+            finishFiles();
             endDownload(true);
             if (m_forSave)
             {
@@ -980,7 +981,7 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         }
         if (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed || phase == ModFiles::Phase::Cancelled)
         {
-            m_files->finish();
+            finishFiles();
             const bool met = phase == ModFiles::Phase::Done && m_files->requirementsMet(m_mods[m_download].view.id);
             if (phase == ModFiles::Phase::Done && !met)
                 m_error = "The files are installed but the mod's requirements are still not met.";
@@ -1320,6 +1321,7 @@ bool Configurator::saveEdits(std::string* error)
 
 void Configurator::markSaved()
 {
+    m_packsChecked = m_onlineKnown = false;
     if (!configChanges().empty() || m_configState == pf::cfgfile::FileState::Unreadable)
     {
         m_configState = pf::cfgfile::FileState::Readable;
@@ -1356,14 +1358,20 @@ void Configurator::revertGroup()
 {
     for (Mod& mod : m_mods)
         if (mod.view.id >= 0 && mod.view.downloadName == m_mods[m_download].view.downloadName)
-            mod.current = mod.initial;
+            setValue(mod.current, mod.initial);
 }
 
 // Mods tab values back to the saved ones: an activation that stopped (it saved the player's edits first).
+void Configurator::finishFiles()
+{
+    m_files->finish();
+    m_packsChecked = m_onlineKnown = false;     // the work may have changed the car packs' install
+}
+
 void Configurator::dropUnsaved()
 {
     for (Mod& mod : m_mods)
-        mod.current = mod.initial;
+        setValue(mod.current, mod.initial);
     sendValues();
 }
 
@@ -1378,14 +1386,14 @@ void Configurator::afterSwitch(int modIndex)
         m_askDownload = true;
         return;
     }
-    mod.current = "0";
+    setValue(mod.current, "0");
     sendValues();
 }
 
 void Configurator::endDownload(bool installed)
 {
     if (!m_forSave)
-        m_mods[m_download].current = installed ? "1" : "0";
+        setValue(m_mods[m_download].current, installed ? "1" : "0");
     else if (!installed)
     {
         revertGroup();
@@ -1398,12 +1406,12 @@ void Configurator::endDownload(bool installed)
         if (mod.view.downloadName != m_mods[m_download].view.downloadName || mod.view.id < 0)
             continue;
         if (m_files->requirementsMet(mod.view.id))
-            mod.view.requirements.clear();
+            mod.view.requirements.clear(), m_onlineKnown = false;
         const std::string saved = m_files->savedValue(mod.view.id);
         if (saved.empty())
             continue;
         if (mod.current == mod.initial)
-            mod.current = saved;
+            setValue(mod.current, saved);
         mod.initial = saved;
     }
 }
@@ -1524,6 +1532,7 @@ std::vector<std::string> onlineUnmet(const std::vector<ModView>& views, const st
 void Configurator::setOnline(const online::Published& published, OnlineNet* net)
 {
     m_published = published;
+    m_onlineKnown = false;
     m_net = net;
 }
 
@@ -1579,7 +1588,7 @@ bool needsFiles(const ModView& view)
 
 }
 
-ActivationPlan Configurator::activationPlan() const
+ActivationPlan Configurator::makePlan() const
 {
     ActivationPlan plan;
     plan.update = updateRequired();
@@ -1611,9 +1620,8 @@ ActivationPlan Configurator::activationPlan() const
     return plan;
 }
 
-std::vector<PlanLine> Configurator::planLines() const
+std::vector<PlanLine> Configurator::makePlanLines(const ActivationPlan& plan) const
 {
-    const ActivationPlan plan = activationPlan();
     std::vector<PlanLine> lines;
     if (plan.update)
     {
@@ -1656,6 +1664,7 @@ void Configurator::setUsernames(Usernames* names)
 {
     m_usernames = names;
     m_name = names ? names->view() : Usernames::View();
+    m_onlineKnown = false;
     m_savedName = m_name.cfgName;
     m_savedPhrase = m_name.phrase;
 }
@@ -1670,7 +1679,10 @@ void Configurator::refreshName()
 {
     if (!m_usernames)
         return;
-    m_name = m_usernames->view();
+    Usernames::View now = m_usernames->view();
+    if (now.name != m_name.name || now.problem != m_name.problem || now.state != m_name.state || now.account != m_name.account)
+        m_onlineKnown = false;
+    m_name = std::move(now);
     if (m_name.cfgName != m_savedName)
     {
         keepApart("revived_name", m_name.cfgName);
@@ -2088,7 +2100,7 @@ Outcome Configurator::activate(uint32_t held, uint32_t pressed)
                 {
                     const std::string need = requiredValue(*ruleOf(row.view), row.view, row.current);
                     if (!need.empty())
-                        row.current = need;
+                        setValue(row.current, need);
                 }
             sendValues();
             if (!m_files->start(view.id, &error))
@@ -2107,7 +2119,7 @@ Outcome Configurator::activate(uint32_t held, uint32_t pressed)
         const ModFiles::Phase phase = m_progress.phase;
         if (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed || phase == ModFiles::Phase::Cancelled)
         {
-            m_files->finish();
+            finishFiles();
             m_actStarted = false;
             const bool met = phase == ModFiles::Phase::Done && m_files->requirementsMet(view.id);
             if (!met)
@@ -2137,11 +2149,11 @@ Outcome Configurator::activate(uint32_t held, uint32_t pressed)
             const online::Rule* rule = ruleOf(mod.view);
             const std::string need = rule ? requiredValue(*rule, mod.view, mod.current) : std::string();
             if (!need.empty())
-                mod.current = need;
+                setValue(mod.current, need);
         }
         for (Row& row : m_rows)
             if (row.setting && strcmp(row.setting->key, "online_features") == 0)
-                row.current = "on";
+                setValue(row.current, "on");
         if (m_usernames && !m_name.problem.empty())
         {
             if (!m_usernames->makeNew(&error))
@@ -2208,7 +2220,7 @@ Outcome Configurator::activate(uint32_t held, uint32_t pressed)
             const ModFiles::Phase phase = m_progress.phase;
             if (phase == ModFiles::Phase::Done || phase == ModFiles::Phase::Failed || phase == ModFiles::Phase::Cancelled)
             {
-                m_files->finish();
+                finishFiles();
                 m_actStarted = false;
                 if (phase == ModFiles::Phase::Cancelled)
                     endActivation(held);
@@ -2264,7 +2276,7 @@ void Configurator::setUpdateNotice(const std::string& text, bool good)
     m_noticeGood = good;
 }
 
-std::vector<std::string> Configurator::onlineUnmet() const
+std::vector<std::string> Configurator::makeUnmet() const
 {
     std::vector<ModView> views;
     std::vector<std::string> values;
@@ -2276,13 +2288,42 @@ std::vector<std::string> Configurator::onlineUnmet() const
     online::Published published = m_published;
     if (m_netStatus.published)
         published = m_netStatus.values;
-    return cfgui::onlineUnmet(views, values, published, m_version.c_str(),
-                              m_packCheck ? m_packCheck() : std::vector<std::string>());
+    // The install's records and files are read once, not for each change of a value: about 80 looks at the memory card.
+    if (!m_packsChecked)
+    {
+        m_packsUnmet = m_packCheck ? m_packCheck() : std::vector<std::string>();
+        m_packsChecked = true;
+    }
+    return cfgui::onlineUnmet(views, values, published, m_version.c_str(), m_packsUnmet);
 }
 
-std::vector<std::string> Configurator::onlineProblems() const
+void Configurator::setValue(std::string& current, const std::string& value)
 {
-    std::vector<std::string> problems = onlineUnmet();
+    if (current == value)
+        return;
+    current = value;
+    m_onlineKnown = false;
+}
+
+// What the Online tab and its tick show: made again only after a value, the username, the server's answer or the
+// installed files changed, not for each frame.
+const Configurator::Online& Configurator::online() const
+{
+    if (!m_onlineKnown)
+    {
+        m_onlineKnown = true;       // first: the makers below ask for parts of it
+        m_online.unmet = makeUnmet();
+        m_online.plan = makePlan();
+        m_online.lines = makePlanLines(m_online.plan);
+        m_online.problems = makeProblems();
+        ++m_onlineMade;
+    }
+    return m_online;
+}
+
+std::vector<std::string> Configurator::makeProblems() const
+{
+    std::vector<std::string> problems = m_online.unmet;
     if (value("online_features") == "off")
         problems.push_back("Online features is off");
     if (m_usernames && !m_name.problem.empty())
@@ -2302,7 +2343,13 @@ void Configurator::pollOnline(uint64_t nowUs)
     refreshName();
     if (!m_net)
         return;
+    const OnlineNet::Status before = m_netStatus;
     m_netStatus = m_net->status();
+    if (!before.pings != !m_netStatus.pings || before.reachable != m_netStatus.reachable || before.xyz != m_netStatus.xyz ||
+        before.published != m_netStatus.published || before.values.min != m_netStatus.values.min ||
+        before.values.set != m_netStatus.values.set || before.available != m_netStatus.available ||
+        before.latest != m_netStatus.latest || before.checkError != m_netStatus.checkError || before.checks != m_netStatus.checks)
+        m_onlineKnown = false;
     if (!AccountsBuilt && m_usernames && !m_nameAsked && m_name.state == NameState::Unknown)
     {
         m_nameAsked = true;

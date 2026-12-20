@@ -422,8 +422,8 @@ public:
     std::string keyboardNote() const;                       // the line under the typed name
     void selectTab(Tab tab);
     // With the unsaved edits: the online set's unmet requirements, then also online_features and the server.
-    std::vector<std::string> onlineUnmet() const;
-    std::vector<std::string> onlineProblems() const;
+    const std::vector<std::string>& onlineUnmet() const { return online().unmet; }
+    const std::vector<std::string>& onlineProblems() const { return online().problems; }
     bool onlineReady() const { return onlineProblems().empty(); }
     const OnlineNet::Status& onlineStatus() const { return m_netStatus; }
     bool updateRequired() const;                            // the online set asks for a newer version
@@ -432,11 +432,12 @@ public:
     void setSaver(Saver* saver) { m_saver = saver; }
     void setActivationMarker(ActivationMarker* marker) { m_marker = marker; }
     // The car packs' stack check (online::packUnmet); none: not checked.
-    void setPackCheck(std::function<std::vector<std::string>()> check) { m_packCheck = std::move(check); }
-    ActivationPlan activationPlan() const;
+    void setPackCheck(std::function<std::vector<std::string>()> check) { m_packCheck = std::move(check); m_packsChecked = m_onlineKnown = false; }
+    const ActivationPlan& activationPlan() const { return online().plan; }
+    unsigned onlineMade() const { return m_onlineMade; }    // times the above were made (tests)
     bool activationNeeded() const { return !activationPlan().empty(); }
     // The plan as the Online tab lists it.
-    std::vector<PlanLine> planLines() const;
+    const std::vector<PlanLine>& planLines() const { return online().lines; }
     int onlineScroll() const { return m_onlineScroll; }     // first list line shown
     int planLinesShown() const;                             // rows that fit above the Activate button
     int planScrollMax() const;                              // 0 when the list fits in one or two columns
@@ -579,6 +580,19 @@ private:
     void afterSwitch(int modIndex);
     void revertGroup();
     void dropUnsaved();
+    void finishFiles();
+    void setValue(std::string& current, const std::string& value);
+    struct Online
+    {
+        std::vector<std::string> unmet, problems;
+        ActivationPlan plan;
+        std::vector<PlanLine> lines;
+    };
+    const Online& online() const;
+    std::vector<std::string> makeUnmet() const;
+    std::vector<std::string> makeProblems() const;
+    ActivationPlan makePlan() const;
+    std::vector<PlanLine> makePlanLines(const ActivationPlan& plan) const;
     void sendValues();
 
     std::string m_cfgText;
@@ -670,6 +684,11 @@ private:
     bool m_actComponent = false;        // the install step's shared component was fetched or tried
     int m_actJob = -1;                  // the install step's last build
     std::function<std::vector<std::string>()> m_packCheck;
+    mutable bool m_packsChecked = false;                    // m_packsUnmet holds the install's check
+    mutable std::vector<std::string> m_packsUnmet;
+    mutable bool m_onlineKnown = false;                     // m_online is current
+    mutable Online m_online;
+    mutable unsigned m_onlineMade = 0;
     uint64_t m_actWaitUntil = 0;        // the update step waits for the check until then
     std::string m_errorDetail;
     int m_onlineScroll = 0;

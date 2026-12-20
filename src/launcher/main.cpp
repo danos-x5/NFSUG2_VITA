@@ -3,6 +3,7 @@
 
 #include "cfgui.h"
 #include "mode.h"
+#include "../mods/carpack/carpack.h"
 #include "../updater/power_lock.h"
 #ifdef NFSU_UPDATER
 #include "../updater/session.h"
@@ -392,7 +393,8 @@ struct FileMarker : cfgui::ActivationMarker
 };
 
 void configure(Screen& screen, const std::string& configPath, const std::string& text, pf::cfgfile::FileState state,
-               const std::string& url, cfgui::Tab tab = cfgui::Tab::Mods, bool continueActivation = false)
+               const std::string& url, cfgui::Tab tab = cfgui::Tab::Mods, bool continueActivation = false,
+               const std::vector<int>& packUpdate = {})
 {
     if (!screen.open())
     {
@@ -445,6 +447,7 @@ void configure(Screen& screen, const std::string& configPath, const std::string&
     ui.setOnline(publishedNow(), nullptr);
 #endif
     ui.selectTab(tab);
+    ui.updatePacks(packUpdate);
     ui.begin(sceKernelGetProcessTimeWide());
 #ifdef DEV_TOOLS
     launcher::shots::Requests shots(ug2::gameFolder());
@@ -691,6 +694,45 @@ void startupOnline(Screen& screen, const std::string& configPath, const std::str
     }
 }
 
+#ifdef NFSU_MOD_DOWNLOAD
+// Before the online start-up screen: car packs that were on but installed by another version, until updated or Later.
+void startupPacks(Screen& screen, const std::string& configPath, const std::string& url)
+{
+    for (;;)
+    {
+        const carpack::Lapsed lapsed = carpack::lapsed(ug2::gameFolder());
+        if (lapsed.features.empty())
+            return;
+        startLog();
+        for (const std::string& pack : lapsed.packs)
+            pf::logInfo("launcher: car pack installed by another version: %s", pack.c_str());
+        if (!screen.open())
+            return;
+        cfgui::OnlineStartScreen ui(cfgui::packStartLines(lapsed.packs), cfgui::PackStartText);
+        ui.begin(sceKernelGetProcessTimeWide());
+#ifdef NFSU_REMOTE
+        launcher::remote::setScreen("startup_packs");
+#endif
+        cfgui::StartChoice choice;
+        while ((choice = ui.update(readInput(), sceKernelGetProcessTimeWide())) == cfgui::StartChoice::Waiting)
+        {
+            cfgui::Canvas canvas = screen.canvas();
+            ui.draw(canvas, screen.font());
+            screen.present();
+        }
+        pf::logInfo("launcher: car packs: %s", choice == cfgui::StartChoice::Offline ? "later" : "updating");
+        if (choice == cfgui::StartChoice::Offline)
+            return;
+        power_lock_init();
+        std::string text;
+        const pf::cfgfile::FileState state = pf::cfgfile::readText(configPath.c_str(), &text);
+        if (state != pf::cfgfile::FileState::Readable)
+            text = DefaultSettingsFile;
+        configure(screen, configPath, text, state, url, cfgui::Tab::Mods, false, lapsed.features);
+    }
+}
+#endif
+
 // A message until any button, or until untilUs when not 0.
 void showLines(Screen& screen, const std::vector<std::string>& lines, uint64_t untilUs, const char* remoteName)
 {
@@ -897,6 +939,9 @@ int main()
         if (pf::cfgfile::readText(configPath.c_str(), &cfg) == pf::cfgfile::FileState::Readable &&
             pf::cfgfile::find(cfg, "update_url", &value) && !value.empty())
             url = value;
+#endif
+#ifdef NFSU_MOD_DOWNLOAD
+        startupPacks(screen, configPath, url);
 #endif
         startupOnline(screen, configPath, url);
 #ifdef NFSU_XYZ_ACCOUNTS

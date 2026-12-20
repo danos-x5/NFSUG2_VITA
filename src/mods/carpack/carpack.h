@@ -135,6 +135,16 @@ overlay::Cars installed(const std::string& gameFolder, const std::string& pack);
 overlay::Cars on(const std::string& gameFolder, const std::string& pack);
 // Its cars in an outdated or pre-carpacks install.
 overlay::Cars outdated(const std::string& gameFolder, const std::string& pack);
+// Those of them the player had on (its state file): off until Save rebuilds them.
+overlay::Cars lapsed(const std::string& gameFolder, const std::string& pack);
+
+// The start-up screen's: every pack with lapsed cars.
+struct Lapsed
+{
+    std::vector<std::string> packs;     // titles, in install order
+    std::vector<int> features;          // the cars' mods::Id
+};
+Lapsed lapsed(const std::string& gameFolder);
 
 }}
 

@@ -333,4 +333,36 @@ overlay::Cars outdated(const std::string& gameFolder, const std::string& pack)
     return cars;
 }
 
+overlay::Cars lapsed(const std::string& gameFolder, const std::string& pack)
+{
+    const overlay::Cars old = outdated(gameFolder, pack);
+    overlay::Cars chosen, cars;
+    std::string why;
+    if (old.empty() || !overlay::readCars(overlay::modFolder(gameFolder, pack), &chosen, &why))
+        return cars;
+    for (const std::string& car : chosen)
+        if (old.count(car))
+            cars.insert(car);
+    return cars;
+}
+
+Lapsed lapsed(const std::string& gameFolder)
+{
+    Lapsed out;
+    for (const PackMod* mod : packs())
+    {
+        const overlay::Cars cars = lapsed(gameFolder, mod->pack().name);
+        const size_t before = out.features.size();
+        for (const mods::Feature& feature : mod->features)
+        {
+            const int index = mod->car(feature);
+            if (index >= 0 && cars.count(mod->pack().cars[size_t(index)]))
+                out.features.push_back(int(feature.id));
+        }
+        if (out.features.size() != before)
+            out.packs.push_back(mod->pack().title);
+    }
+    return out;
+}
+
 }}

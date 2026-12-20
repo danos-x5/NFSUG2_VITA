@@ -438,7 +438,8 @@ void Configurator::draw(Canvas& canvas, const Font& font) const
     switch (m_screen)
     {
     case Screen::Manager:
-        drawManager(p);
+        if (m_packUpdate.empty())
+            drawManager(p);
         break;
     case Screen::ConfirmCancel:
         drawManager(p);
@@ -1429,7 +1430,7 @@ void OnlineStartScreen::draw(Canvas& canvas, const Font& font) const
 {
     Configurator::Painter p{ canvas, font };
     p.rect(0, 0, canvas.width, canvas.height, Background);
-    p.centred(48, "Online mode not available", White, FontLarge);
+    p.centred(48, m_text.title, White, FontLarge);
     int y = 112;
     for (size_t i = 0; i < m_unmet.size() && y < 380; ++i, y += 26)
         p.centred(y, i < 10 ? m_unmet[i] : "...", Orange, FontNormal);
@@ -1437,7 +1438,7 @@ void OnlineStartScreen::draw(Canvas& canvas, const Font& font) const
     {
         const Rect r = startButtonRect(b);
         p.roundRect(r.x, r.y, r.w, r.h, 10, Panel);
-        const std::string label = b ? StartSettingsLabel : StartOfflineLabel;
+        const std::string label = b ? m_text.start : m_text.circle;
         const int iconWidth = b ? p.textWidth("START", FontSmall) + 14 : 22;
         const int contentX = r.x + (r.w - iconWidth - 10 - p.textWidth(label, FontSmall)) / 2;
         if (b)
@@ -1446,7 +1447,7 @@ void OnlineStartScreen::draw(Canvas& canvas, const Font& font) const
             p.face(contentX + 11, r.y + r.h / 2.0f, 11, Face::Circle);
         p.text(contentX + iconWidth + 10, r.y + 11, label, White, FontSmall);
     }
-    p.centred(486, StartFootnote, Grey, FontSmall);
+    p.centred(486, m_text.footnote, Grey, FontSmall);
 }
 
 }}

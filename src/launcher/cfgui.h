@@ -442,6 +442,8 @@ public:
     int planScrollMax() const;                              // 0 when the list fits in one or two columns
     // After the update's relaunch: the rest, without another update.
     void continueActivation() { m_continueActivation = true; }
+    // Instead of the tabs: Save with these mods (ModView::id) switched on, then closes; Close when it fails or stops.
+    void updatePacks(const std::vector<int>& ids) { m_packUpdate = ids; }
     bool saveEdits(std::string* error);                     // true with nothing to save
     ActivateStep activateStep() const { return m_actStep; }
     std::string activateDetail() const { return m_errorDetail; }  // ActivateError's second line
@@ -659,6 +661,8 @@ private:
     Saver* m_saver = nullptr;
     ActivationMarker* m_marker = nullptr;
     bool m_continueActivation = false;
+    std::vector<int> m_packUpdate;      // updatePacks' mods
+    bool m_packStarted = false;
     ActivateStep m_actStep = ActivateStep::Done;
     bool m_actStarted = false;          // the step's download or install is running
     bool m_actMarked = false;           // the marker is set
@@ -675,14 +679,26 @@ private:
     OnlineNet::Install m_install;
 };
 
+// A start-up screen's words; each button's is its label.
+struct StartText
+{
+    const char* title;
+    const char* circle;
+    const char* start;
+    const char* footnote;
+};
+extern const StartText OnlineStartText, PackStartText;
+
 // The start-up screen when online mode is not available: Start opens the Online tab, Circle plays offline for good.
+// With PackStartText, the car packs': Start updates them, Circle asks again at the next start.
 enum class StartChoice { Waiting, Settings, Offline };
 Rect startButtonRect(int which);    // 0 Play offline, 1 Online settings
 
 class OnlineStartScreen
 {
 public:
-    explicit OnlineStartScreen(const std::vector<std::string>& unmet) : m_unmet(unmet) {}
+    explicit OnlineStartScreen(const std::vector<std::string>& unmet, const StartText& text = OnlineStartText)
+        : m_unmet(unmet), m_text(text) {}
     void begin(uint64_t nowUs);
     StartChoice update(const Input& input, uint64_t nowUs);
     void draw(Canvas& canvas, const Font& font) const;
@@ -690,6 +706,7 @@ public:
 
 private:
     std::vector<std::string> m_unmet;
+    StartText m_text;
     uint32_t m_previous = 0, m_ignored = ~0u;
     bool m_touchDown = false;
     int m_touchStartX = 0, m_touchStartY = 0, m_touchX = 0, m_touchY = 0;
@@ -702,6 +719,9 @@ const char* const CloudSavesHelp = "Off: your usual save. On: your online save, 
 const char* const StartOfflineLabel = "Play offline and don't show this message again";
 const char* const StartSettingsLabel = "Online settings";
 const char* const StartFootnote = "Online setup can be done any time from the Live Area -> Settings";
+
+// The car packs' start-up screen: what it says, then the packs' titles.
+std::vector<std::string> packStartLines(const std::vector<std::string>& packs);
 
 // Whether the start-up screen shows: online features on, not answered before, something unmet.
 bool startScreenNeeded(bool dismissed, bool onlineFeatures, const std::vector<std::string>& unmet);

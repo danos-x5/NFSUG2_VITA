@@ -826,6 +826,32 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         }
         return Outcome::Running;
     };
+    auto beginSave = [&]() {
+        sendValues();
+        m_prerequisite = m_files->prerequisite(-1);
+        if (m_prerequisite.needed)
+        {
+            m_component = true;
+            m_afterComponent = -2;
+            m_offer = m_prerequisite.offer;
+            enter(Screen::ConfirmDownload);
+            return Outcome::Running;
+        }
+        return saveFlow();
+    };
+    if (!m_packUpdate.empty() && m_screen == Screen::Manager)
+    {
+        if (m_packStarted || !m_files)
+        {
+            enter(Screen::Closed);
+            return Outcome::Close;
+        }
+        m_packStarted = true;
+        for (Mod& mod : m_mods)
+            if (std::find(m_packUpdate.begin(), m_packUpdate.end(), mod.view.id) != m_packUpdate.end())
+                mod.current = "1";
+        return beginSave();
+    }
     switch (m_screen)
     {
     case Screen::Manager:
@@ -840,19 +866,7 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
         {
             const bool save = m_screen == Screen::ConfirmSave;
             if (save && m_files)
-            {
-                sendValues();
-                m_prerequisite = m_files->prerequisite(-1);
-                if (m_prerequisite.needed)
-                {
-                    m_component = true;
-                    m_afterComponent = -2;
-                    m_offer = m_prerequisite.offer;
-                    enter(Screen::ConfirmDownload);
-                    return Outcome::Running;
-                }
-                return saveFlow();
-            }
+                return beginSave();
             enter(Screen::Closed);
             return save ? Outcome::SaveAndClose : Outcome::Close;
         }
@@ -950,6 +964,11 @@ Outcome Configurator::update(const Input& given, uint64_t nowUs)
             if (m_forSave)
             {
                 m_forSave = false;
+                if (!m_packUpdate.empty())      // another pack's files may be missing too
+                {
+                    sendValues();
+                    return saveFlow();
+                }
                 runSave(m_mods[m_download].view.id);
                 return Outcome::Running;
             }
@@ -2305,6 +2324,18 @@ void Configurator::pollOnline(uint64_t nowUs)
         m_checkAt = nowUs;
     }
     m_tabOpened = false;
+}
+
+const StartText OnlineStartText = { "Online mode not available", StartOfflineLabel, StartSettingsLabel, StartFootnote };
+const StartText PackStartText = { "Your car packs need updating", "Later", "Update now",
+                                  "Uses the pack files already on this Vita and downloads only what is missing" };
+
+std::vector<std::string> packStartLines(const std::vector<std::string>& packs)
+{
+    std::vector<std::string> lines = { "This update improves performance with the car packs you have switched on.",
+                                       "Their cars are not in the game until they are updated.", "" };
+    lines.insert(lines.end(), packs.begin(), packs.end());
+    return lines;
 }
 
 bool startScreenNeeded(bool dismissed, bool onlineFeatures, const std::vector<std::string>& unmet)

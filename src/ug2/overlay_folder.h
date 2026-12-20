@@ -52,6 +52,7 @@ struct Stamp
     std::string zip = "-";                              // the archive's sha256 in hex, or "-"
     int revision = 0;                                   // the installer's, written when not 0
     std::string convert;                                // mods/carpacks' file conversion (carsound::ginConversion)
+    std::string port;                                   // the port version that installed it; empty: 0.9.8 or older
     std::vector<StampPack> packs;                       // mods/carpacks only, in install order
     std::vector<StampEntry> files;
 };

@@ -15,6 +15,12 @@ inline std::string conversion()
     return "lods " + std::to_string(Version);
 }
 
+// A stamp's conversion without this rule's part (none before 0.9.9).
+inline std::string without(const std::string& convert)
+{
+    return convert.substr(0, convert.find(" lods "));
+}
+
 // Model B, C and D targets: share of model A's triangles (stock medians), most error in metres, seams movable.
 struct Targets
 {

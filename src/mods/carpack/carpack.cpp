@@ -237,7 +237,7 @@ std::string PackMod::notice(const mods::Feature& feature, const std::string& gam
 {
     const int index = car(feature);
     return index >= 0 && outdated(gameFolder, m_pack.name).count(m_pack.cars[size_t(index)])
-               ? "Installed by another version: off until Save rebuilds it." : "";
+               ? "Installed by " + installedBy(gameFolder) + ": off until Save rebuilds it." : std::string();
 }
 
 bool PackMod::met(const mods::Feature& feature, const std::string& gameFolder, const mods::Values& values) const
@@ -346,9 +346,17 @@ overlay::Cars lapsed(const std::string& gameFolder, const std::string& pack)
     return cars;
 }
 
+std::string installedBy(const std::string& gameFolder)
+{
+    overlay::Stamp stamp;
+    const bool read = overlay::readStamp(overlay::modFolder(gameFolder, overlay::StackFolder), &stamp, nullptr);
+    return read && !stamp.port.empty() ? "version " + stamp.port : "0.9.8 or older";
+}
+
 Lapsed lapsed(const std::string& gameFolder)
 {
     Lapsed out;
+    out.by = installedBy(gameFolder);
     for (const PackMod* mod : packs())
     {
         const overlay::Cars cars = lapsed(gameFolder, mod->pack().name);

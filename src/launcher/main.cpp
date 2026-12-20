@@ -706,7 +706,7 @@ void startupPacks(Screen& screen, const std::string& configPath, const std::stri
             return;
         startLog();
         for (const std::string& pack : lapsed.packs)
-            pf::logInfo("launcher: car pack installed by another version: %s", pack.c_str());
+            pf::logInfo("launcher: car pack installed by %s: %s", lapsed.by.c_str(), pack.c_str());
         if (!screen.open())
             return;
         cfgui::OnlineStartScreen ui(cfgui::packStartLines(lapsed.packs), cfgui::PackStartText);
@@ -885,6 +885,16 @@ void startupCloud(Screen& screen, const std::string& configPath)
 }
 #endif
 
+// After Save: the pop-up would stay up through the name check and the game's loading.
+void showStarting(Screen& screen)
+{
+    if (!screen.open())
+        return;
+    cfgui::Canvas canvas = screen.canvas();
+    cfgui::drawMessage(canvas, screen.font(), { "Starting the game..." });
+    screen.present();
+}
+
 // The start-up screens, then the game: Start on the LiveArea, and Save in Settings.
 [[noreturn]] void play(Screen& screen, const std::string& configPath, const std::string& url)
 {
@@ -976,13 +986,19 @@ int main()
     case launcher::Mode::Mods:
     case launcher::Mode::Update:
         if (configure(screen, configPath, text, state, url, launcher::settingsTab(mode)))
+        {
+            showStarting(screen);
             play(screen, configPath, url);
+        }
         break;
     case launcher::Mode::Updated:
         if (FileMarker::present())
         {
             if (configure(screen, configPath, text, state, url, cfgui::Tab::Online, true))
+            {
+                showStarting(screen);
                 play(screen, configPath, url);
+            }
         }
         else
             updated(screen);

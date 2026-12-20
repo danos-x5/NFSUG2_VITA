@@ -593,6 +593,7 @@ private:
     bool checkStock(std::string* error);
     bool checkNames(std::string* error);
     size_t reusable();
+    bool remodel(size_t k);
     bool scripts(std::string* error);
     bool script(std::string* error);
     bool added(const std::vector<CarType>& before, std::string* error);
@@ -605,6 +606,7 @@ private:
     std::unique_ptr<bin::Keys> m_keys;                     // parseOnce: every pack's keys, for the kept databases
     std::map<std::string, std::string> m_copies;            // parseOnce: copy_incareer's car to source
     void rollback();
+    bool remodelled = false;                                // reusable(): the reused packs' models are made again
     bool m_madeMods = false;
     std::vector<std::pair<std::string, std::pair<bool, bin::Bytes>>> m_states;  // file, existed, bytes before
     std::vector<overlay::Checked> m_stock;      // the stock files' check, for the new install's record
@@ -1302,7 +1304,44 @@ bool Install::checkNames(std::string* error)
     return true;
 }
 
-// How many installed packs, an unchanged prefix, the install reuses.
+// The first k packs' staged models made again, from the kept archives; false when a source is not found.
+bool Install::remodel(size_t k)
+{
+    for (Staged& f : stage.files)
+    {
+        const std::string path = lower(f.path), name = "/geometry.bin";
+        if (path.size() <= name.size() || path.compare(path.size() - name.size(), name.size(), name) != 0)
+            continue;
+        const auto by = stage.copied.find(path);
+        const PinnedFile* from = nullptr;
+        unsigned found = 0;
+        if (by != stage.copied.end() && by->second < k)
+            for (const PinnedFile& p : stack[by->second].pack->files)
+            {
+                const std::string source = lower(p.path);
+                if (p.car >= 0 && path == "cars/" + lower(pack(by->second).cars[size_t(p.car)]) + name &&
+                    source.size() > name.size() && needed(stack[by->second], p) &&
+                    source.compare(source.size() - name.size(), name.size(), name) == 0)
+                {
+                    from = &p;
+                    ++found;
+                }
+            }
+        if (found != 1)
+        {
+            pf::logInfo("carpack: %s: its file in the kept archive is not known (%u)", f.path.c_str(), found);
+            return false;
+        }
+        f.kind = Staged::Geometry;
+        f.source = stack[by->second].modRoot + "/" + from->path;
+        f.size = from->size;
+        f.sum.clear();
+    }
+    return true;
+}
+
+// How many installed packs, an unchanged prefix, the install reuses. One with another distant-model rule (0.9.8 had
+// none) is reused too, all of it if the packs are the same, with only its models made again.
 size_t Install::reusable()
 {
     for (const Choice& c : stack)
@@ -1310,7 +1349,11 @@ size_t Install::reusable()
             return 0;
     const overlay::Status s = overlay::status(options.gameFolder, overlay::StackFolder);
     const size_t k = s.stamp.packs.size();
-    if (!s.installed() || k == 0 || k >= stack.size())
+    const std::string convert = modreq::carSetConversion();
+    const bool models = s.stamp.convert != convert && lods::without(s.stamp.convert) == lods::without(convert) &&
+                        s.stamp.revision == overlay::StackRevision;
+    if (!s.present || !s.enabled || s.leftovers || !s.complete || (s.outdated && !models) || k == 0 ||
+        (models ? k > stack.size() : k >= stack.size()))
         return 0;
     for (size_t i = 0; i < k; ++i)
     {
@@ -1347,6 +1390,18 @@ size_t Install::reusable()
     }
     stage.copied = side.copied;
     stage.claims = side.claims;
+    if (models)
+    {
+        bin::Bytes file;
+        if (!remodel(k) || !globalB(&file, &why))
+        {
+            stage.clear();
+            return 0;
+        }
+        pf::logInfo("carpack: installed with \"%s\", now \"%s\": only the cars' models are made again",
+                    s.stamp.convert.c_str(), convert.c_str());
+        remodelled = true;
+    }
     return k;
 }
 
@@ -1740,7 +1795,7 @@ bool Install::run(std::string* error)
     if (prefix)
         pf::logInfo("carpack: %s %s installed in mods/%s; the install starts from there", titles(0, prefix).c_str(),
                     prefix == 1 ? "is" : "are", name.c_str());
-    if (!checkMod(prefix, stack.size(), error))
+    if (!checkMod(remodelled ? 0 : prefix, stack.size(), error))
         return false;
     if (isFolder(staging) || isFolder(overlay::oldFolder(game, name)))
         overlay::repair(game, name);
@@ -1780,6 +1835,9 @@ bool Install::run(std::string* error)
         stamp.version = std::to_string(overlay::StackRevision);
         stamp.revision = overlay::StackRevision;
         stamp.convert = modreq::carSetConversion();
+#ifdef NFSU_VERSION
+        stamp.port = NFSU_VERSION;
+#endif
         for (const Choice& c : stack)
         {
             overlay::StampPack p;

@@ -346,6 +346,12 @@ bool parseStamp(const std::string& text, Stamp* out, std::string* error)
                 return fail(error, number, "expected \"convert <conversion>\"");
             stamp.convert = rest;
         }
+        else if (word == "port" && stamp.files.empty() && stamp.packs.empty() && stamp.port.empty())
+        {
+            if (rest.empty() || rest.find(' ') != std::string::npos)
+                return fail(error, number, "expected \"port <version>\"");
+            stamp.port = rest;
+        }
         else if (word == "pack" && stamp.files.empty())
         {
             StampPack pack;
@@ -395,6 +401,8 @@ std::string formatStamp(const Stamp& stamp)
         text += "revision " + std::to_string(stamp.revision) + "\n";
     if (!stamp.convert.empty())
         text += "convert " + stamp.convert + "\n";
+    if (!stamp.port.empty())
+        text += "port " + stamp.port + "\n";
     for (const StampPack& pack : stamp.packs)
         text += "pack " + pack.name + " " + pack.version + " " + std::to_string(pack.revision) + " " + pack.zip + " " +
                 joinCars(pack.cars) + "\n";

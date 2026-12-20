@@ -585,6 +585,17 @@ struct ModDownloads::Job
         }
     }
 
+    // mods/vita_versions.ini: the port version that installed each downloaded mod's files; none: 0.9.8 or older.
+    void recordVersion()
+    {
+#ifdef NFSU_VERSION
+        const std::string folder = gameFolder + "/" + overlay::ModsFolder;
+        mkdir(folder.c_str(), 0777);
+        if (!mods::ini::set(folder + "/vita_versions.ini", "Installed", name.c_str(), NFSU_VERSION, nullptr))
+            pf::logError("mods: cannot write %s/vita_versions.ini", folder.c_str());
+#endif
+    }
+
     void removeArchives()
     {
         for (const std::string& path : archives)
@@ -615,6 +626,7 @@ struct ModDownloads::Job
             for (const std::string& path : backups)
                 remove((path + ".old").c_str());
             removeArchives();
+            recordVersion();
             phase = int(Phase::Done);
             return;
         }

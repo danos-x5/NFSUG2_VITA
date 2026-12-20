@@ -594,6 +594,7 @@ private:
     bool checkNames(std::string* error);
     size_t reusable();
     bool remodel(size_t k);
+    unsigned keepCars();
     bool scripts(std::string* error);
     bool script(std::string* error);
     bool added(const std::vector<CarType>& before, std::string* error);
@@ -1056,7 +1057,7 @@ bool Install::lods(const std::string& source, const std::string& to, uint64_t* s
     };
     const std::string path = to.substr(staging.size() + 1);
     // Port: deviation (user, 16 Dec 2026): a pack car whose models B to D copy A gets simpler ones made from A
-    if (!lods::lodFile(source, to, &converted, &report, &why, tick) || !converted)
+    if (!lods::lodFile(source, to, &converted, &report, &why, tick, lods::Targets(), options.threads) || !converted)
     {
         remove(to.c_str());
         if (why == "cancelled")
@@ -1082,7 +1083,8 @@ bool Install::lods(const std::string& source, const std::string& to, uint64_t* s
                 report.groupsBefore[2], report.groupsAfter[2], (unsigned long long)report.solidBytesBefore,
                 (unsigned long long)report.solidBytesAfter, report.kept, report.firstKept.empty() ? "" : ", first: ",
                 report.firstKept.c_str());
-    timer.log("lods " + path, std::to_string(report.rebuilt) + " solids");
+    timer.log("lods " + path, std::to_string(report.rebuilt) + " solids; " +
+              std::to_string(options.threads ? options.threads : 1) + " threads");
     *size = bytes;
     return true;
 }
@@ -1338,6 +1340,53 @@ bool Install::remodel(size_t k)
         f.sum.clear();
     }
     return true;
+}
+
+// After the scripts ran again (other packs, cars or order): an installed car's files are the same ones when its pack
+// is, whatever the rest of the stack, so they are taken from the installed stack. Models need the same rule.
+unsigned Install::keepCars()
+{
+    const overlay::Status s = overlay::status(options.gameFolder, overlay::StackFolder);
+    const std::string convert = modreq::carSetConversion();
+    bin::Bytes text;
+    std::string why;
+    Side side;
+    // (s.leftovers is this install's own staging folder.)
+    if (!s.present || !s.enabled || !s.complete || s.stamp.revision != overlay::StackRevision ||
+        lods::without(s.stamp.convert) != lods::without(convert) ||
+        !readFile(live + "/" + overlay::StackFile, &text, &why) ||
+        !parseSide(std::string(text.begin(), text.end()), &side))
+        return 0;
+    std::map<std::string, const overlay::StampEntry*> installed;
+    for (const overlay::StampEntry& f : s.stamp.files)
+        installed[lower(f.path)] = &f;
+    unsigned kept = 0;
+    for (Staged& f : stage.files)
+    {
+        const std::string path = lower(f.path);
+        const auto now = stage.copied.find(path), then = side.copied.find(path);
+        const auto file = installed.find(path);
+        if ((f.kind != Staged::Copy && f.kind != Staged::Vinyl && f.kind != Staged::Geometry) ||
+            (f.kind == Staged::Geometry && s.stamp.convert != convert) || now == stage.copied.end() ||
+            then == side.copied.end() || then->second >= s.stamp.packs.size() || file == installed.end() ||
+            file->second->path != f.path)
+            continue;
+        const overlay::StampPack& p = s.stamp.packs[then->second];
+        const Choice& c = stack[now->second];
+        bool car = false;
+        for (const std::string& name : c.cars)
+            car = car || (p.cars.count(name) && path.compare(0, name.size() + 6, "cars/" + lower(name) + "/") == 0);
+        if (!car || p.name != c.pack->name || p.version != c.pack->version || p.zip != (c.zip.empty() ? "-" : c.zip) ||
+            p.revision != modreq::carSetRevision(p.name))
+            continue;
+        f.kind = Staged::Prior;
+        f.source = live + "/" + f.path;
+        f.size = file->second->size;
+        ++kept;
+    }
+    if (kept)
+        pf::logInfo("carpack: %u files of cars installed before are taken from the installed stack", kept);
+    return kept;
 }
 
 // How many installed packs, an unchanged prefix, the install reuses. One with another distant-model rule (0.9.8 had
@@ -1825,6 +1874,8 @@ bool Install::run(std::string* error)
     }
     ok = ok && limits(error);
     const size_t scripted = stage.files.size();
+    if (ok && !remodelled)
+        keepCars();
     ok = ok && writeFiles(&reused, error) && settings(error) && records(scripted, error) && step("cars", error) &&
          writeStates(error);
     if (ok)

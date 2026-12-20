@@ -51,8 +51,9 @@ bool simplifySolid(const bin::Bytes& solid, unsigned target, float error, bool p
 // Called per rebuilt model; false cancels.
 using Tick = std::function<bool(unsigned done, unsigned total)>;
 
-// Rebuilds in's copied models into out; converted stays false (out untouched) for a car with real lower models.
+// Rebuilds in's copied models into out; converted stays false (out untouched) for a car with real lower models. The
+// same bytes and report for any number of threads.
 bool lodFile(const std::string& in, const std::string& out, bool* converted, Report* report, std::string* why,
-             const Tick& tick = nullptr, const Targets& targets = Targets());
+             const Tick& tick = nullptr, const Targets& targets = Targets(), unsigned threads = 1);
 
 } } }

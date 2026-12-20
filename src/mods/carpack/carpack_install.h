@@ -70,7 +70,7 @@ struct Options
     bool recordChecks = false;  // each modRoot keeps a record of its checked files (overlay::CheckedFile)
     bool parseOnce = true;      // each game file parsed once and serialised once; false: each pack's run (tests)
     bool givenOrder = false;    // tests: the packs in the order given, not the installed one then list.def's
-    unsigned threads = 3;       // vinyl conversion threads; the launcher has 3 cores
+    unsigned threads = 3;       // vinyl and model conversion threads; the launcher has 3 cores
     Limits limits;
 };
 

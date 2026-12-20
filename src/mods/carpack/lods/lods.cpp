@@ -1,6 +1,7 @@
 // Pack cars' copied lower models rebuilt from model A (lods.h): solids found through the offset table, simplified,
 // packed and written over their old blocks.
 #include "lods.h"
+#include "../workers.h"
 #include "../binary/lz.h"
 #include "../meshopt/meshoptimizer.h"
 
@@ -392,7 +393,7 @@ bool simplifySolid(const Bytes& b, unsigned target, float error, bool permissive
 }
 
 bool lodFile(const std::string& inPath, const std::string& outPath, bool* converted, Report* r, std::string* why,
-             const Tick& tick, const Targets& targets)
+             const Tick& tick, const Targets& targets, unsigned threads)
 {
     *converted = false;
     *r = Report();
@@ -441,26 +442,44 @@ bool lodFile(const std::string& inPath, const std::string& outPath, bool* conver
     if (entries.empty())
         return true;
 
-    for (Entry& e : entries)
     {
-        Bytes s;
-        if (!solidOf(in.get(), e, &s, why))
-            return false;
-        if (s.size() < 8 || get32(&s[0]) != Solid)
-            continue;
-        std::vector<Chunk> top;
-        if (!children(s.data(), 8, std::min<size_t>(s.size(), 8 + size_t(get32(&s[4]))), &top))
-            continue;
-        for (const Chunk& c : top)
-            if (c.id == SolidHeader && alignUp(c.body, 16) + NameAt + NameBytes <= c.end)
-            {
-                const size_t p = alignUp(c.body, 16);
-                const char* name = reinterpret_cast<const char*>(&s[p + NameAt]);
-                e.name.assign(name, strnlen(name, NameBytes));
-                e.tris = get32(&s[p + SolidTris]);
-                e.ok = !e.name.empty();
-            }
-        ++r->solids;
+        struct Read
+        {
+            bool solid = false;
+            std::string why;
+        };
+        std::vector<Read> reads(entries.size());
+        Workers readers(entries.size(), threads, entries.size(), "carpack_models", [&]() -> Workers::Make {
+            std::shared_ptr<FILE> file(fopen(inPath.c_str(), "rb"), [](FILE* f) { if (f) fclose(f); });
+            return [&, file](size_t at) {
+                Entry& e = entries[at];
+                Bytes s;
+                if (!file)
+                    reads[at].why = "cannot read " + inPath;
+                if (!file || !solidOf(file.get(), e, &s, &reads[at].why) || s.size() < 8 || get32(&s[0]) != Solid)
+                    return;
+                std::vector<Chunk> top;
+                if (!children(s.data(), 8, std::min<size_t>(s.size(), 8 + size_t(get32(&s[4]))), &top))
+                    return;
+                for (const Chunk& c : top)
+                    if (c.id == SolidHeader && alignUp(c.body, 16) + NameAt + NameBytes <= c.end)
+                    {
+                        const size_t p = alignUp(c.body, 16);
+                        const char* name = reinterpret_cast<const char*>(&s[p + NameAt]);
+                        e.name.assign(name, strnlen(name, NameBytes));
+                        e.tris = get32(&s[p + SolidTris]);
+                        e.ok = !e.name.empty();
+                    }
+                reads[at].solid = true;
+            };
+        });
+        for (size_t at = 0; at < entries.size(); ++at)
+        {
+            readers.wait(at);
+            if (!reads[at].why.empty())
+                return (*why = reads[at].why, false);
+            r->solids += reads[at].solid;
+        }
     }
 
     const std::vector<Family> list = families(entries);
@@ -506,58 +525,87 @@ bool lodFile(const std::string& inPath, const std::string& outPath, bool* conver
     std::unique_ptr<FILE, int (*)(FILE*)> out(fopen(outPath.c_str(), "w+b"), fclose);
     if (!out || !copyFile(in.get(), fileSize, out.get()))
         return (*why = "cannot write " + outPath, false);
-    unsigned done = 0;
-    for (const Job& j : jobs)
+    // A model made by a worker: its new block, or why it is kept.
+    struct Made
     {
-        if (tick && !tick(done++, unsigned(jobs.size())))
+        Bytes filled;
+        uint32_t packed = 0, before = 0, after = 0;
+        MeshStats stats;
+        bool ok = false;
+        std::string kept, why;
+    };
+    std::vector<Made> made(jobs.size());
+    Workers makers(jobs.size(), threads, size_t(std::max(1u, threads)) * 4, "carpack_models", [&]() -> Workers::Make {
+        std::shared_ptr<FILE> file(fopen(inPath.c_str(), "rb"), [](FILE* f) { if (f) fclose(f); });
+        return [&, file](size_t at) {
+            const Job& j = jobs[at];
+            const Entry& e = entries[j.entry];
+            Made& m = made[at];
+            Bytes s, rebuilt, block;
+            if (!file)
+                m.why = "cannot read " + inPath;
+            if (!file || !solidOf(file.get(), e, &s, &m.why) ||
+                !simplifySolid(s, j.target, targets.error[j.lod - 1], targets.permissive[j.lod - 1], &rebuilt, &m.stats,
+                               &m.kept))
+                return;
+            if (e.flags & PackedBlock)
+                block = bin::jdlz(rebuilt.data(), rebuilt.size());
+            else
+            {
+                const size_t left = e.packed > rebuilt.size() ? e.packed - rebuilt.size() : 0;
+                if (left && left < 8)
+                {
+                    m.kept = "no room for the filler chunk";
+                    return;
+                }
+                block = rebuilt;
+                if (left)
+                {
+                    block.resize(e.packed, 0);
+                    put32(&block[rebuilt.size() + 4], uint32_t(left - 8));
+                }
+            }
+            if (block.size() > e.packed)
+            {
+                m.kept = "larger than its old block";
+                return;
+            }
+            m.packed = (e.flags & PackedBlock) ? uint32_t(block.size()) : uint32_t(rebuilt.size());
+            m.before = uint32_t(s.size());
+            m.after = uint32_t(rebuilt.size());
+            block.resize(e.packed, 0);
+            m.filled = std::move(block);
+            m.ok = true;
+        };
+    });
+    for (size_t at = 0; at < jobs.size(); ++at)
+    {
+        if (tick && !tick(unsigned(at), unsigned(jobs.size())))
             return (*why = "cancelled", false);
-        Entry& e = entries[j.entry];
-        Bytes s, rebuilt, block;
-        std::string bad;
-        MeshStats m;
-        if (!solidOf(in.get(), e, &s, why))
-            return false;
-        if (!simplifySolid(s, j.target, targets.error[j.lod - 1], targets.permissive[j.lod - 1], &rebuilt, &m, &bad))
-        {
-            keep(r, e.name, bad);
-            continue;
-        }
-        if (e.flags & PackedBlock)
-            block = bin::jdlz(rebuilt.data(), rebuilt.size());
+        makers.wait(at);
+        Made& m = made[at];
+        const Job& j = jobs[at];
+        const Entry& e = entries[j.entry];
+        if (!m.why.empty())
+            return (*why = m.why, false);
+        if (!m.ok)
+            keep(r, e.name, m.kept);
         else
         {
-            const size_t left = e.packed > rebuilt.size() ? e.packed - rebuilt.size() : 0;
-            if (left && left < 8)
-            {
-                keep(r, e.name, "no room for the filler chunk");
-                continue;
-            }
-            block = rebuilt;
-            if (left)
-            {
-                block.resize(e.packed, 0);
-                put32(&block[rebuilt.size() + 4], uint32_t(left - 8));
-            }
+            if (!writeAt(out.get(), e.offset, m.filled.data(), m.filled.size()))
+                return (*why = "cannot write " + outPath, false);
+            put32(&head[e.at + 8], m.packed);
+            put32(&head[e.at + 12], m.after);
+            ++r->rebuilt;
+            r->trisBefore[j.lod - 1] += m.stats.trisBefore;
+            r->trisAfter[j.lod - 1] += m.stats.trisAfter;
+            r->groupsBefore[j.lod - 1] += m.stats.groupsBefore;
+            r->groupsAfter[j.lod - 1] += m.stats.groupsAfter;
+            r->solidBytesBefore += m.before;
+            r->solidBytesAfter += m.after;
         }
-        if (block.size() > e.packed)
-        {
-            keep(r, e.name, "larger than its old block");
-            continue;
-        }
-        Bytes filled(block);
-        filled.resize(e.packed, 0);
-        if (!writeAt(out.get(), e.offset, filled.data(), filled.size()))
-            return (*why = "cannot write " + outPath, false);
-        const uint32_t packed = (e.flags & PackedBlock) ? uint32_t(block.size()) : uint32_t(rebuilt.size());
-        put32(&head[e.at + 8], packed);
-        put32(&head[e.at + 12], uint32_t(rebuilt.size()));
-        ++r->rebuilt;
-        r->trisBefore[j.lod - 1] += m.trisBefore;
-        r->trisAfter[j.lod - 1] += m.trisAfter;
-        r->groupsBefore[j.lod - 1] += m.groupsBefore;
-        r->groupsAfter[j.lod - 1] += m.groupsAfter;
-        r->solidBytesBefore += s.size();
-        r->solidBytesAfter += rebuilt.size();
+        Bytes().swap(m.filled);
+        makers.done(at);
     }
     if (!r->rebuilt)
     {

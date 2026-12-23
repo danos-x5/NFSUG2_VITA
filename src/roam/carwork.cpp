@@ -23,7 +23,8 @@ struct Worker
     pf::CondVar asked{"car_work", mutex};
     pf::CondVar ended{"car_work_end", mutex};
     pf::Thread  thread{"car_work", &entry, this, pf::Thread::PriorityLow, 32 * 1024,
-                       NFSU_ROAM_CORE == 1 ? int(pf::Thread::Cpu1) : pf::cores::mask(pf::cores::Io)};
+                       NFSU_ROAM_CORE == 2 ? pf::cores::mask(pf::cores::Io)
+                                           : int(pf::Thread::Cpu0) << pf::cores::roamCore(NFSU_ROAM_CORE)};
     Job*        first = nullptr;            // under mutex
     Job*        last = nullptr;
     std::atomic<int> kind{-1}, waiting{0};

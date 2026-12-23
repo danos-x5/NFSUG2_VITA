@@ -376,4 +376,27 @@ void sign(const uint8_t seed[SeedBytes], const uint8_t* data, size_t size, uint8
     crypto_wipe(secret, sizeof(secret));
 }
 
+bool parseRaceKey(const std::string& text, uint8_t seed[SeedBytes])
+{
+    auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    if (text.size() != 2 * SeedBytes)
+        return false;
+    for (size_t i = 0; i < SeedBytes; ++i)
+    {
+        const int hi = hex(text[2 * i]), lo = hex(text[2 * i + 1]);
+        if (hi < 0 || lo < 0)
+            return false;
+        seed[i] = uint8_t(hi << 4 | lo);
+    }
+    return true;
+}
+
+std::string raceKeyText(const uint8_t seed[SeedBytes])
+{
+    char made[2 * SeedBytes + 1];
+    for (size_t i = 0; i < SeedBytes; ++i)
+        snprintf(made + 2 * i, 3, "%02x", seed[i]);
+    return made;
+}
+
 }}

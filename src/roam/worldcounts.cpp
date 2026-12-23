@@ -25,7 +25,7 @@ const size_t AnswerMax = 16384;
 int threadMask()
 {
 #ifdef __vita__
-    return NFSU_ROAM_CORE == 1 ? pf::Thread::CpuAll : pf::Thread::Cpu2;
+    return NFSU_ROAM_CORE != 2 ? pf::Thread::CpuAll : pf::Thread::Cpu2;
 #else
     return pf::Thread::CpuDefault;
 #endif

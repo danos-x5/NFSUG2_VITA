@@ -193,6 +193,8 @@ int roam_vita_trip_online(void);
 
 /* Vita races on: race lobbies, chat and the car switcher through our server (online_races, online_server_us). */
 int roam_vita_races(void);
+/* Free roam is on our server too (network=vita): its races are on g_s, no session of their own. */
+int roam_vita_own(void);
 /* A car slot only Unlimiter's Extra Customization opens (its MapCarSlotToUnlockable against the stock one). */
 int roam_vita_slot_added(uint32_t slot);
 /* A car pack's car type: the stock type nfsu2.xyz is sent in its place; -1 a stock car (carorder.h standIn). */

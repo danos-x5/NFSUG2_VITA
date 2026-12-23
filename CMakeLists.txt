@@ -141,25 +141,22 @@ if(NOT NFSU_OFFLOAD_CORE STREQUAL "")
   list(APPEND NFSU_RUNTIME_DEFINES NFSU_OFFLOAD_CORE=${NFSU_OFFLOAD_CORE})
 endif()
 # Free roam's network thread (roam_net): 1 runs it in the render core's idle time, below the render thread; 2 beside
-# audio; 3 where the Vita has it (else 2). A compile-time choice; no settings key selects the core.
-set(NFSU_ROAM_CORE "1" CACHE STRING "Free roam's network thread core: 1, 2 or 3")
+# audio; 3 where CapUnlocker opens it (else 1). A compile-time choice; no settings key selects the core.
+set(NFSU_ROAM_CORE "3" CACHE STRING "Free roam's network thread core: 1, 2 or 3")
 if(NOT NFSU_ROAM_CORE MATCHES "^[1-3]$")
   message(FATAL_ERROR "NFSU_ROAM_CORE=${NFSU_ROAM_CORE}: use 1, 2 or 3")
 endif()
 set_property(SOURCE src/roam/net.cpp src/roam/vitanet.cpp src/roam/carwork.cpp src/roam/carfiles.cpp src/roam/worldcounts.cpp src/roam/roam_glue.cpp
              src/platform/settings.cpp APPEND PROPERTY COMPILE_DEFINITIONS NFSU_ROAM_CORE=${NFSU_ROAM_CORE})
 # Texture writes for free roam's cars not shown (jobs::postCar): 1 on a thread of their own on core 1, below the render
-# thread; 2 with the other jobs on core 2. Empty: 1 when NFSU_ROAM_CORE is 1, else 2. A compile-time choice.
-set(NFSU_CAR_JOBS_CORE "" CACHE STRING "Free roam's car texture writes: core 1 or 2; empty follows NFSU_ROAM_CORE")
+# thread; 2 with the other jobs on core 2; 3 as 1, on core 3 where it is open. Empty: as NFSU_ROAM_CORE. A compile-time choice.
+set(NFSU_CAR_JOBS_CORE "" CACHE STRING "Free roam's car texture writes: core 1, 2 or 3; empty follows NFSU_ROAM_CORE")
 set(NFSU_CAR_JOBS_CORE_USED "${NFSU_CAR_JOBS_CORE}")
 if(NFSU_CAR_JOBS_CORE_USED STREQUAL "")
-  set(NFSU_CAR_JOBS_CORE_USED 2)
-  if(NFSU_ROAM_CORE STREQUAL "1")
-    set(NFSU_CAR_JOBS_CORE_USED 1)
-  endif()
+  set(NFSU_CAR_JOBS_CORE_USED ${NFSU_ROAM_CORE})
 endif()
-if(NOT NFSU_CAR_JOBS_CORE_USED MATCHES "^[12]$")
-  message(FATAL_ERROR "NFSU_CAR_JOBS_CORE=${NFSU_CAR_JOBS_CORE}: use 1, 2 or empty")
+if(NOT NFSU_CAR_JOBS_CORE_USED MATCHES "^[1-3]$")
+  message(FATAL_ERROR "NFSU_CAR_JOBS_CORE=${NFSU_CAR_JOBS_CORE}: use 1, 2, 3 or empty")
 endif()
 set_property(SOURCE src/platform/jobs.cpp APPEND PROPERTY COMPILE_DEFINITIONS NFSU_CAR_JOBS_CORE=${NFSU_CAR_JOBS_CORE_USED})
 message(STATUS "Free roam: network thread on core ${NFSU_ROAM_CORE}, car texture writes on core ${NFSU_CAR_JOBS_CORE_USED}")

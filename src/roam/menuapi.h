@@ -17,17 +17,22 @@ const bool PlayerChat = NFSU_PLAYER_CHAT != 0;
 #else
 inline const bool& PlayerChat = VitaRaces;
 #endif
-// Dormant on nfsu2.xyz: free roam lobbies, moves and regions.
+// Free roam lobbies and moves: our server's (network=vita, the platform sets it); dormant on nfsu2.xyz (its worlds).
 #ifndef NFSU_ROAM_LOBBIES
 #define NFSU_ROAM_LOBBIES 0
 #endif
-const bool RoamLobbies = NFSU_ROAM_LOBBIES != 0;
+inline bool RoamLobbies = NFSU_ROAM_LOBBIES != 0;
 // The car switcher and its messages: with Vita races.
 #ifdef NFSU_CAR_SWITCH
 const bool CarSwitch = NFSU_CAR_SWITCH != 0;
 #else
 inline const bool& CarSwitch = VitaRaces;
 #endif
+// Dormant (user, 24 Dec): Settings' Ghost or Solid for other players' cars; free_roam_cars decides.
+#ifndef NFSU_GHOST_CHOICE
+#define NFSU_GHOST_CHOICE 0
+#endif
+const bool GhostChoice = NFSU_GHOST_CHOICE != 0;
 // Dormant: the chats All and Global.
 #ifndef NFSU_ALL_CHATS
 #define NFSU_ALL_CHATS 0

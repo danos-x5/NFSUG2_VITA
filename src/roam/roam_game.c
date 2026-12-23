@@ -494,7 +494,8 @@ static struct {
 #ifdef ROAM_HOST_VITA   /* (port: the session only exists while free roam is on: roam_game_vita_alloc) */
 static rc_session *g_sp;
 #define g_s (*g_sp)
-/* (port) Vita races: race lobbies on our server's session, free roam on nfsu2.xyz's (roam_vita_races) */
+/* (port) Vita races: race lobbies on our server's session, free roam on nfsu2.xyz's (roam_vita_races); with free roam
+ * on our server too (roam_vita_own) both are g_s, and g_rsp is g_sp */
 static rc_session *g_rsp;
 static int g_races;
 #define g_ms (*(g_races && g_rsp ? g_rsp : g_sp))
@@ -1235,7 +1236,7 @@ static int xyz_cfg(uint32_t car, uint8_t *cfgb, int cfgn){
  * record shown (a high bit: the real one's revision), else the peer's */
 static struct { uint32_t id, rev; int64_t at; int n; uint8_t rec[RC_CFG_MAX]; } g_vreal[RC_TABLE];
 static uint32_t real_gen(int gi, const rc_peer *p, int64_t host){
-    if (!g_races || gi >= RC_TABLE || !p->cfg_len) return p->cfg_gen;
+    if (!g_races || roam_vita_own() || gi >= RC_TABLE || !p->cfg_len) return p->cfg_gen;
     __typeof__(g_vreal[0]) *r = &g_vreal[gi];
     if (r->id != p->id){ r->id = p->id; r->rev = 0; r->n = 0; r->at = 0; }
     if (!r->at || host - r->at >= 1000000){
@@ -5449,7 +5450,7 @@ static PeerView g_pv[PV_MAX]; static int g_npv;
 #ifdef ROAM_HOST_VITA   /* (port: nothing of free roam exists until it is on) */
 /* (port) Our server's session for Vita races: g_s's id and name, race lobbies only; null when off */
 rc_session *roam_game_race_session(void){
-    if (!g_races || !g_sp) return 0;
+    if (!g_races || !g_sp || roam_vita_own()) return 0;
     if (!g_rsp) g_rsp = calloc(1, sizeof *g_rsp);
     if (!g_rsp){ g_races = 0; return 0; }
     rc_config cf = g_s.conf;
@@ -11399,7 +11400,8 @@ static void init_once(CPU *c){
     cf.test_mode = O.test; cf.max_players = maxp; cf.rate_hz = O.rate; g_du_on = env_int("NFSU2_ROAM_DUELS", 1, 0, 1); cf.duels = DUELS && g_du_on; cf.drifts = DRIFTS && g_du_on; cf.lobbies = MPRACES;
 #ifdef ROAM_HOST_VITA   /* (port: Vita races: lobbies on our server's session alone, none of nfsu2.xyz's) */
     g_races = MPRACES && roam_vita_races();
-    if (g_races) cf.lobbies = 0;
+    if (g_races) cf.lobbies = cf.own = roam_vita_own();
+    if (g_races && cf.own) g_rsp = g_sp;
 #endif
 #ifndef ROAM_HOST_WIN
     /* the hub links us with as many players as we show cars (a hub before version 10 gives 32; 0 shown: not said, 32
@@ -13725,8 +13727,9 @@ void roam_game_frame(CPU *c){
     uint8_t cfgb[RC_CFG_MAX]; int cfgn = 0; char tname[RC_CFG_TYPE_NAME + 1] = {0};
     if (in_roam && host >= g_cfg_next){
         cfgn = local_cfg(cfgb, sizeof cfgb, tname); g_cfg_next = host + 5000000;
-#ifdef ROAM_HOST_VITA   /* (port: a car pack's car or Unlimiter's parts: stock for nfsu2.xyz, the real one to Vita players through our server) */
-        if (cfgn > 0) cfgn = xyz_cfg(player_car(), cfgb, cfgn);
+#ifdef ROAM_HOST_VITA   /* (port: a car pack's car or Unlimiter's parts: stock for nfsu2.xyz, the real one to Vita players through our server; on our server
+                         * all are Vita players with the same packs) */
+        if (cfgn > 0 && !roam_vita_own()) cfgn = xyz_cfg(player_car(), cfgb, cfgn);
 #endif
     }
     /* our car's crash damage (damage.c), as published: its own message (rc_set_dents), never in the record */
@@ -13760,7 +13763,7 @@ void roam_game_frame(CPU *c){
     uint8_t st = local_status(in_roam);
     rc_set_status(&g_s, st);
 #ifdef ROAM_HOST_VITA
-    if (MP_OWN) rc_set_status(g_rsp, st);
+    if (MP_OWN && g_rsp != g_sp) rc_set_status(g_rsp, st);
 #endif
     g_racing = st == RC_ST_EVENT || (in_roam && (du_racing(rd32(G_RACE)) || em_racing(rd32(G_RACE))));
 #ifndef ROAM_HOST_WIN

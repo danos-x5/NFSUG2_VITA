@@ -1,8 +1,9 @@
 #ifndef ROAM_VITANET_H_
 #define ROAM_VITANET_H_
 
-// Vita races: the UDP link to our server beside nfsu2.xyz's free roam. Identity, chat, race lobbies and their rules,
-// and the option C race's LAN over the server's relay; no free-roam positions.
+// The UDP link to our server: identity, chat, race lobbies and their rules, and the option C race's LAN over the
+// server's relay. With VitaNetConfig::freeRoam free roam too, all on the game's one session (network=vita); else Vita
+// races alone, beside nfsu2.xyz's free roam.
 
 #include "roam_core.h"
 #include "relay.h"
@@ -29,6 +30,8 @@ struct VitaNetConfig
     VirtualLan* lan = nullptr;                      // the race's LAN through the server; null: none
     uint8_t  caps = 0;                              // relay::Caps of the join
     uint8_t  onlineSet = 0;
+    bool     freeRoam = false;                      // session is the game's free-roam one: ticked while offline too
+    char     room[relay::RoomNameMax + 1] = {};     // the lobby joined (relay::JoinMsg::room); "" a public one
     bool     signs = false;                         // the join is proved with seed's key
     uint8_t  seed[32] = {};
     bool     autoName = false;                      // a taken name is followed by others of nameBase
@@ -58,6 +61,8 @@ public:
     uint32_t vip() const;
     // The name the server took; another automatic one after NameTaken.
     void name(char out[relay::NameMax + 1]) const;
+    // The lobby's key text, whose rc_room_hash is the session's room; returns a count of the welcomes (0: none yet).
+    uint32_t roomKey(char out[relay::RoomNameMax + 1]) const;
     // LAN frames dropped: too large for the relay, or of kinds it has none of.
     uint64_t lanDropped() const;
 

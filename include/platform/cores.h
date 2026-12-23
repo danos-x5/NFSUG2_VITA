@@ -48,6 +48,10 @@ const char* name(Role role);
 int producerCore();
 int producerMask();
 
+// Free roam's core from its compile-time choice (NFSU_ROAM_CORE, NFSU_CAR_JOBS_CORE): 3 is core 1 where core 3 is not
+// open. After init().
+inline int roamCore(int choice) { return choice == 3 && !hasCore3() ? 1 : choice; }
+
 // The GXM render thread's affinity.
 inline int renderCore() { return core(Render); }
 inline int renderMask() { return mask(Render); }

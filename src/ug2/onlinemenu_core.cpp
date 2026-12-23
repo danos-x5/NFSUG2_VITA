@@ -280,7 +280,7 @@ void Menu::read(int64_t nowUs)
         if (api::RoamLobbies && m_status.moves > m_moves && !m_status.lobby.empty())
             note(format(m_status.moved == api::MoveWhy::Merge ? TxMovedToJoin : TxYouAreIn, m_status.lobby));
         m_moves = m_status.moves;
-        if (m_status.online && !m_wasOnline && m_saved.solid >= 0)
+        if (api::GhostChoice && m_status.online && !m_wasOnline && m_saved.solid >= 0)
             m_net.setSolid(m_saved.solid == 1);
         m_wasOnline = m_status.online;
         ++m_version;
@@ -1924,11 +1924,15 @@ void Menu::drawSettings(DrawList& d)
     const float mid = (in.x0 + in.x1) / 2;
     const int ghostOff = m_status.ghostOffWorld;
     const bool solid = ghostOff || (m_saved.solid < 0 ? m_solidDefault : m_saved.solid == 1);
-    float y = paragraph(d, in, in.y0 + 12, text(TxOtherCars), TextColor, 0.9f) + 6;
-    choice(d, { in.x0 + 8, y, mid - 3, y + 44 }, text(TxGhost), !solid, ActGhost, !ghostOff);
-    choice(d, { mid + 3, y, in.x1 - 8, y + 44 }, text(TxSolid), solid, ActSolid);
-    if (ghostOff && m_ghostAsked)
-        y = paragraph(d, in, y + 44 + 6, format(TxGhostStaysOff, format(TxWorldN, ghostOff)), WarnColor, Small) - 44;
+    float y = in.y0 + 12 - 44 - 18;         // the next row's paragraph at the top
+    if (api::GhostChoice)
+    {
+        y = paragraph(d, in, in.y0 + 12, text(TxOtherCars), TextColor, 0.9f) + 6;
+        choice(d, { in.x0 + 8, y, mid - 3, y + 44 }, text(TxGhost), !solid, ActGhost, !ghostOff);
+        choice(d, { mid + 3, y, in.x1 - 8, y + 44 }, text(TxSolid), solid, ActSolid);
+        if (ghostOff && m_ghostAsked)
+            y = paragraph(d, in, y + 44 + 6, format(TxGhostStaysOff, format(TxWorldN, ghostOff)), WarnColor, Small) - 44;
+    }
     if (api::PlayerChat)
     {
         y = paragraph(d, in, y + 44 + 18, text(TxShowChat), TextColor, 0.9f) + 6;

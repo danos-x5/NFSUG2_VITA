@@ -19,6 +19,7 @@
 #include "account_net.h"
 #include "net.h"
 #include "net_names.h"
+#include "net_name.h"
 #include "online_worker.h"
 #endif
 #include "online_packs.h"
@@ -301,6 +302,56 @@ std::string onlineServer(const std::string& text)
     return value == online::PlaceholderUsServer ? std::string() : value;
 }
 
+void wipeKey(uint8_t* key, size_t bytes)
+{
+    volatile uint8_t* p = key;
+    while (bytes--)
+        *p++ = 0;
+}
+
+// Free roam and names on our server (network=vita, the default), else nfsu2.xyz (network=revived).
+bool ownServer(const std::string& text)
+{
+    std::string network = "vita";
+#ifdef DEV_SETTINGS
+    pf::cfgfile::find(text, "network", &network);
+#else
+    (void)text;
+#endif
+    return network == "vita" && !onlineServer(text).empty();
+}
+
+// This Vita's key for our server (the cfg's online_races_key), made and saved when there is none: the game proves its
+// joins with the same one.
+bool raceKey(const std::string& configPath, uint8_t seed[identity::SeedBytes])
+{
+    std::string text;
+    if (pf::cfgfile::readText(configPath.c_str(), &text) != pf::cfgfile::FileState::Readable)
+        text = DefaultSettingsFile;
+    std::string value;
+    if (pf::cfgfile::find(text, identity::RaceKeyName, &value) && identity::parseRaceKey(value, seed))
+        return true;
+    identity::systemRandom(seed, identity::SeedBytes);
+    const std::string saved = pf::cfgfile::apply(text, { { identity::RaceKeyName, identity::raceKeyText(seed), false } });
+    if (!pf::cfgfile::writeFile(configPath.c_str(), saved))
+    {
+        pf::logError("launcher: the key for our server is not saved in the cfg");
+        return false;
+    }
+    return true;
+}
+
+// Which server the texts name; true: ours.
+bool pickServer(const std::string& configPath)
+{
+    std::string text;
+    if (pf::cfgfile::readText(configPath.c_str(), &text) != pf::cfgfile::FileState::Readable)
+        text = DefaultSettingsFile;
+    const bool own = ownServer(text);
+    cfgui::ServerName = own ? cfgui::ServerOwn : launcher::DefaultServer;
+    return own;
+}
+
 #ifdef NFSU_LAUNCHER_NET
 const bool NameNetwork = true;
 #else
@@ -441,7 +492,10 @@ bool configure(Screen& screen, const std::string& configPath, const std::string&
                        journal.outcome == update::Outcome::Succeeded);
 #endif
 #ifdef NFSU_LAUNCHER_NET
-    launcher::OnlineWorker online(onlineServer(text), launcher::DefaultServer, url, names.get());
+    uint8_t key[identity::SeedBytes];
+    const bool own = pickServer(configPath) && raceKey(configPath, key);
+    launcher::OnlineWorker online(onlineServer(text), launcher::DefaultServer, url, names.get(), own ? key : nullptr);
+    wipeKey(key, sizeof(key));
     ui.setOnline(publishedNow(), &online);
 #else
     (void)url;
@@ -567,6 +621,39 @@ void confirmAccount(launcher::OnlineNames* names, const std::string& configPath)
 #ifdef NFSU_LAUNCHER_NET
     if (!names)
         return;
+    std::string text;
+    if (pf::cfgfile::readText(configPath.c_str(), &text) != pf::cfgfile::FileState::Readable)
+        text = DefaultSettingsFile;
+    uint8_t key[identity::SeedBytes];
+    if (pickServer(configPath) && raceKey(configPath, key))
+    {
+        // Our server: the name is claimed for this Vita's key, as the game will join with it.
+        identity::Identity id;
+        memcpy(id.seed, key, sizeof(key));
+        wipeKey(key, sizeof(key));
+        const std::string server = onlineServer(text);
+        std::string error;
+        if (!launcher::net::start("app0:launcher/cacert.pem", false, &error))
+            return;
+        startLog();
+        // The automatic name (the Vita's user name) needs no menu: one another player has is followed by another
+        // automatic one (the user name and random characters), claimed at once.
+        for (int tries = 0; tries < 3; ++tries)
+        {
+            names->verify();
+            names->work([&](const std::string& name, const std::string&) {
+                const launcher::Claim c = launcher::net::claimName(server, id, name, launcher::net::ClaimTimeoutMs);
+                return c == launcher::Claim::Yours ? launcher::Claim::Free : c;
+            });
+            const cfgui::Usernames::View v = names->view();
+            if (!v.automatic || (v.state != cfgui::NameState::Taken && v.state != cfgui::NameState::NotAllowed))
+                break;
+        }
+        wipeKey(id.seed, sizeof(id.seed));
+        pf::logInfo("launcher: the username at our server: %s", names->view().state == cfgui::NameState::Free ? "this Vita's"
+                    : "not this Vita's");
+        return;
+    }
     const cfgui::Usernames::View v = names->view();
     if (cfgui::AccountsBuilt && (v.pass != cfgui::PassState::Ready || v.account || v.state != cfgui::NameState::Unknown))
         return;

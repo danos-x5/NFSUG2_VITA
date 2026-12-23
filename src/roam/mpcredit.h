@@ -31,6 +31,10 @@ void mpcredit_profile_deleted(const char *path);
  * to Explore Mode, no answering of dialogs, its way back's time stopped), the input is the player's and the page's
  * cover off (mprace.c) */
 int mpcredit_busy(void);
+/* an online race's result is always saved (user, 24 Dec): in the crib, before its prize, fee or win goes in, the
+ * profile's snapshot taken by the game's own call (0x52A460 with its 1) where its Autosave option off took none, so
+ * that Return to Explore Mode sees the change and saves it; the option itself unchanged.  1 a snapshot is there */
+int mpcredit_snapshot(struct CPU *c);
 /* per frame (roam.c's main-loop hook): the sponsor question and the movie; a waiting win, in the crib; the career's
  * profile's waiting wins read when it loads */
 void mpcredit_frame(struct CPU *c);

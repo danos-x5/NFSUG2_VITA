@@ -78,6 +78,11 @@ void sign(const uint8_t seed[SeedBytes], const uint8_t* data, size_t size, uint8
 // System random bytes and the Vita's user name.
 void systemRandom(void* out, size_t bytes);
 std::string vitaUserName();
+// Our server's key for this Vita, the cfg's online_races_key: 64 hex digits of its seed. The game and the launcher
+// prove names with it, so both must use the same.
+const char RaceKeyName[] = "online_races_key";
+bool parseRaceKey(const std::string& text, uint8_t seed[SeedBytes]);
+std::string raceKeyText(const uint8_t seed[SeedBytes]);
 
 }}
 

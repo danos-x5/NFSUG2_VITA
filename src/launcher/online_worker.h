@@ -17,9 +17,10 @@ namespace ug2 { namespace launcher {
 class OnlineWorker : public cfgui::OnlineNet
 {
 public:
-    // names: its key and checks between the pings, at namesServer; must outlive this.
+    // names: its key and checks between the pings, at namesServer; must outlive this. With raceKey (network=vita) the
+    // names are claimed at our server, server, with that key, as the game joins with it.
     OnlineWorker(const std::string& server, const std::string& namesServer, const std::string& manifestUrl,
-                 OnlineNames* names);
+                 OnlineNames* names, const uint8_t* raceKey = nullptr);
     ~OnlineWorker() override;
 
     void ping() override { m_wantPing.store(true); }
@@ -39,6 +40,8 @@ private:
     void run();
 
     std::string m_server, m_namesServer, m_url;
+    bool m_own = false;
+    identity::Identity m_key;               // its seed: our server's key for names
     OnlineNames* m_names;
     std::atomic<bool> m_wantPing{ false }, m_wantCheck{ false }, m_wantInstall{ false }, m_quit{ false };
     std::atomic<bool> m_installing{ false }, m_cancelAsked{ false };

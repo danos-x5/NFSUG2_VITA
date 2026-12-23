@@ -488,7 +488,7 @@ void Configurator::draw(Canvas& canvas, const Font& font) const
         p.darken();
         p.roundRect((Width - PopupWidth) / 2, (Height - PopupHeight) / 2, PopupWidth, PopupHeight, 16, Panel);
         p.centred((Height - PopupHeight) / 2 + 60, m_keys, Green, FontNormal);
-        p.centred((Height - PopupHeight) / 2 + 100, "Asking nfsu2.xyz...", White, FontNormal);
+        p.centred((Height - PopupHeight) / 2 + 100, "Asking " + ServerName + "...", White, FontNormal);
         break;
     case Screen::NameResult:
         drawManager(p);
@@ -734,8 +734,8 @@ void Configurator::drawConfigRows(Painter& p) const
     else if (usernameRow(sel))
         description(p, !m_name.notice.empty() ? m_name.notice
                        : !AccountsBuilt
-                           ? "Your name at nfsu2.xyz, for all your profiles: 3 to 16 letters, digits, - and _. Saved at once. "
-                             "Online play needs a name no other player claimed there: Check name asks nfsu2.xyz."
+                           ? "Your online name, for all your profiles: 3 to 16 letters, digits, - and _. Saved at once. "
+                             "Online play needs a name no other player has: Check name asks " + ServerName + "."
                        : m_name.pass == PassState::Ready
                            ? "Your name at nfsu2.xyz, for all your profiles: 3 to 16 letters, digits, - and _, or up to 24 "
                              "for a name your passphrase claimed. Saved at once; Check name asks nfsu2.xyz."
@@ -1087,7 +1087,7 @@ void Configurator::drawNameResult(Painter& p) const
         text = m_name.wanted + " is claimed by your passphrase. It is your username now.";
         break;
     case NameState::Free:
-        text = kept && !AccountsBuilt ? m_name.wanted + " is free at nfsu2.xyz. It is your username now."
+        text = kept && !AccountsBuilt ? m_name.wanted + " is free at " + ServerName + ". It is your username now."
                : kept ? m_name.wanted + " is not claimed at nfsu2.xyz. It is your username now; to play online, create "
                         "your account with it at nfsu2.xyz in a browser, then enter its passphrase in Passphrase."
                     : "Over 16 characters, a name must be claimed by your passphrase: " + m_name.wanted +
@@ -1097,24 +1097,24 @@ void Configurator::drawNameResult(Painter& p) const
         if (!m_name.notice.empty())
             text = m_name.notice;
         else if (kept)
-            text = "Your username " + m_name.name + " is claimed by another player at nfsu2.xyz: free roam would show "
+            text = "Your username " + m_name.name + " is claimed by another player at " + ServerName + ": free roam would show "
                    "you nobody. " + (AccountsBuilt ? "Change it, or set the passphrase that claimed it." : "Change it.");
         else
-            text = m_name.wanted + " is claimed by another player at nfsu2.xyz. " +
+            text = m_name.wanted + " is claimed by another player at " + ServerName + ". " +
                    (AccountsBuilt ? "If it is yours, set its passphrase first. " : "Pick another name. ") + "You keep " +
                    m_name.name + ".";
         break;
     case NameState::NotAllowed:
         text = !m_name.notice.empty() ? m_name.notice
-               : kept ? "Your username " + m_name.name + " is not allowed at nfsu2.xyz. Change it."
-                      : m_name.wanted + " is not allowed at nfsu2.xyz. You keep " + m_name.name + ".";
+               : kept ? "Your username " + m_name.name + " is not allowed at " + ServerName + ". Change it."
+                      : m_name.wanted + " is not allowed at " + ServerName + ". You keep " + m_name.name + ".";
         break;
     case NameState::Limited:
-        text = "nfsu2.xyz asks to wait: try again later. You keep " + m_name.name + ".";
+        text = ServerName + " asks to wait: try again later. You keep " + m_name.name + ".";
         break;
     default:
-        text = kept ? "No answer from nfsu2.xyz. Your username is " + m_name.wanted + "; check it later."
-                    : "No answer from nfsu2.xyz. You keep " + m_name.name + ".";
+        text = kept ? "No answer from " + ServerName + ". Your username is " + m_name.wanted + "; check it later."
+                    : "No answer from " + ServerName + ". You keep " + m_name.name + ".";
         break;
     }
     if (!m_name.error.empty())
@@ -1155,7 +1155,7 @@ int Configurator::planScrollMax() const
 void Configurator::drawOnline(Painter& p) const
 {
     const OnlineNet::Status& s = m_netStatus;
-    std::string server = s.xyz ? "nfsu2.xyz: " : "US server: ";
+    std::string server = s.xyz ? "nfsu2.xyz: " : "Vita server: ";
     if (!m_net)
         server += "no network in this build";
     else if (!s.pings)

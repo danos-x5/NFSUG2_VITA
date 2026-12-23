@@ -737,6 +737,17 @@ Status status()
 {
     Status s;
     link().fill(&s, nowUs());
+    if (RoamLobbies)                        // our server's free roam: its lobby, players, places and ping
+    {
+        const uint32_t g = gameState();
+        s.online = s.online && s_host && s_host->net() == NetState::Online;
+        s.freeRoam = s.online && (g & GameFreeRoam);
+        s.racing = (g & GameRacing) != 0;
+        s.canSwitch = s.online && (g & GameIdle) && s_step == Step::Idle && !s_race && link().serverMenu();
+        s.canHost = xyz::canHost();
+        s.shownCars = s_host ? s_host->shownCars() : 0;
+        return s;
+    }
     const xyz::Status x = xyz::status();
     const uint32_t g = gameState();
     s.online = x.phase == xyz::Phase::Online && s_host && s_host->net() == NetState::Online;

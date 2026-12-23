@@ -32,7 +32,7 @@ struct Opener
     pf::Mutex   mutex{"car_files"};
     pf::CondVar asked{"car_files", mutex};
     pf::Thread  thread{"car_files", &entry, this, pf::Thread::PriorityLow, 64 * 1024,
-                       NFSU_ROAM_CORE == 1 ? int(pf::Thread::CpuAll) : pf::cores::mask(pf::cores::Io)};
+                       NFSU_ROAM_CORE != 2 ? int(pf::Thread::CpuAll) : pf::cores::mask(pf::cores::Io)};
     std::string car;                    // under mutex
     std::atomic<bool> busy{false};
 

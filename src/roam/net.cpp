@@ -64,8 +64,7 @@ uint32_t random32()
 int threadMask()
 {
 #ifdef __vita__
-    const int core = NFSU_ROAM_CORE == 3 ? (pf::cores::hasCore3() ? 3 : 2) : NFSU_ROAM_CORE;
-    return pf::Thread::Cpu0 << core;
+    return pf::Thread::Cpu0 << pf::cores::roamCore(NFSU_ROAM_CORE);
 #else
     return pf::Thread::CpuDefault;
 #endif

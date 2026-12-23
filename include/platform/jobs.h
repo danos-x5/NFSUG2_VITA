@@ -37,8 +37,8 @@ typedef void (*Task)(void* context);
 // Queues task(context) for a worker; returns at once. Tasks must not run guest code or write guest memory.
 void post(Task task, void* context);
 
-// As post(), for free roam's cars' work the render thread does not wait for. With NFSU_CAR_JOBS_CORE 1 one thread on
-// core 1, below the render thread, runs these in the order they were posted; otherwise post().
+// As post(), for free roam's cars' work the render thread does not wait for. With NFSU_CAR_JOBS_CORE 1 or 3 one thread
+// on that core (3: core 1 where core 3 is not open) runs these in the order they were posted; otherwise post().
 void postCar(Task task, void* context);
 // True when postCar() has that thread of its own.
 bool carLane();

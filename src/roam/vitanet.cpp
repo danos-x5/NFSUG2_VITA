@@ -76,8 +76,7 @@ void randomBytes(void* out, size_t bytes)
 int threadMask()
 {
 #ifdef __vita__
-    const int core = NFSU_ROAM_CORE == 3 ? (pf::cores::hasCore3() ? 3 : 2) : NFSU_ROAM_CORE;
-    return pf::Thread::Cpu0 << core;
+    return pf::Thread::Cpu0 << pf::cores::roamCore(NFSU_ROAM_CORE);
 #else
     return pf::Thread::CpuDefault;
 #endif
@@ -128,6 +127,8 @@ struct VitaNet::Run : VirtualLan::Link
     uint8_t            serverCaps = 0;
     uint32_t           modesLobby = 0;
     uint8_t            modes = 0;
+    char               roomKey[relay::RoomNameMax + 1] = {};
+    uint32_t           welcomes = 0;
 
     // The virtual LAN's switch frames, as relay frames: LAN UDP and port unreachable.
     void datagram(const uint8_t* frame, int size) override
@@ -444,8 +445,26 @@ struct VitaNet::Run : VirtualLan::Link
 
     static void ioSendMany(void* user, const uint32_t* ip, const uint16_t* port, int n, const uint8_t* buf, int len)
     {
+        Run* r = static_cast<Run*>(user);
+        bool many = n > 1 && (r->serverCaps & relay::CapMany);
         for (int i = 0; i < n; ++i)
-            ioSend(user, ip[i], port[i], buf, len);
+            many = many && relay::vipOk(ip[i]) && port[i] == port[0];
+        for (int i = 0; i < n;)
+        {
+            const int k = many ? std::min(n - i, relay::ManyMax) : 1;
+            uint8_t frame[relay::MaxFrame];
+            relay::UdpHeader h;
+            h.addr = r->token;
+            h.srcPort = r->s()->conf.port;
+            h.dstPort = port[0];
+            const int size = k > 1 ? relay::putUdpMany(frame, h, ip + i, k, buf, len) : 0;
+            if (size)
+                r->backend->send(r->sock, frame, size, &r->cfg.server);
+            else
+                for (int j = i; j < i + k; ++j)
+                    ioSend(user, ip[j], port[j], buf, len);
+            i += k;
+        }
     }
 
     static void ioEvent(void* user, int ev, int peer, const char* text)
@@ -498,6 +517,7 @@ struct VitaNet::Run : VirtualLan::Link
         j.caps = uint8_t(cfg.caps | (cfg.signs ? relay::CapNames : 0));
         j.onlineSet = cfg.onlineSet;
         snprintf(j.name, sizeof(j.name), "%s", cfg.name);
+        snprintf(j.room, sizeof(j.room), "%s", cfg.room);
         backend->send(sock, lastJoin, relay::putJoin(lastJoin, j), &cfg.server);
         proved = false;
         ++joins;
@@ -546,6 +566,12 @@ struct VitaNet::Run : VirtualLan::Link
         room = w.room;
         serverCaps = w.caps;
         nameTries = 0;
+        snprintf(roomKey, sizeof(roomKey), "%s", w.roomKey);
+        static uint32_t s_welcomes;             // over restarts: the game takes each lobby once
+        welcomes = ++s_welcomes;
+        // Another join after a silence goes back to this lobby.
+        if (cfg.freeRoam && (cfg.caps & relay::CapMenu) && (w.caps & relay::CapMenu))
+            snprintf(cfg.room, sizeof(cfg.room), "%c%s", relay::JoinRejoin, w.roomKey);
         if (cfg.menu)
             cfg.menu->welcome(w, (cfg.caps & relay::CapMenu) != 0, now);
         rc_session* x = s();
@@ -568,7 +594,8 @@ struct VitaNet::Run : VirtualLan::Link
         }
         x->conf.hub_ip = w.hubIp;
         x->conf.hub_port = w.hubPort;
-        x->conf.room = w.room;
+        if (!cfg.freeRoam)                      // the game sets its own, from roomKey()
+            x->conf.room = w.room;
         x->conf.max_players = w.roomMax >= 2 ? w.roomMax : relay::RoomMax;
         x->conf.discovery = 0;
         snprintf(x->conf.name, sizeof(x->conf.name), "%s", cfg.name);
@@ -665,7 +692,7 @@ struct VitaNet::Run : VirtualLan::Link
                     sendJoin(now);
                 if (state == State::Online && now - lastHeard > SilentUs)
                     rejoin(now, "the server went silent");
-                if (state == State::Online && now >= nextTick)
+                if ((state == State::Online || cfg.freeRoam) && now >= nextTick)
                 {
                     rc_tick(s(), now);
                     nextTick = now + TickEveryUs;
@@ -764,7 +791,7 @@ void VitaNet::stop()
         r->cfg.menu->offline();
     {
         pf::LockGuard guard(r->mutex);
-        if (r->state == State::Online)
+        if (r->state == State::Online || r->cfg.freeRoam)
         {
             rc_shutdown(r->s(), 0);
             uint8_t b[relay::Header];
@@ -830,6 +857,16 @@ void VitaNet::name(char out[relay::NameMax + 1]) const
         return;
     pf::LockGuard guard(m_run->mutex);
     snprintf(out, relay::NameMax + 1, "%s", m_run->cfg.name);
+}
+
+uint32_t VitaNet::roomKey(char out[relay::RoomNameMax + 1]) const
+{
+    out[0] = 0;
+    if (!m_run)
+        return 0;
+    pf::LockGuard guard(m_run->mutex);
+    snprintf(out, relay::RoomNameMax + 1, "%s", m_run->roomKey);
+    return m_run->welcomes;
 }
 
 uint64_t VitaNet::lanDropped() const

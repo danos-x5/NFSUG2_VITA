@@ -13,7 +13,8 @@
 #define MEV_ID         0x7e5d0000u    /* our objects' own ids */
 #define MEV_HIT        7.5f
 #define MEV_MARK       0x544f4401u    /* a marker's +0x28: 1 an event, and its three spare bytes */
-#define MEV_KEEP       (RC_MAP_MAX + NSLOT + 2 * WM_LOBBIES + 2 * MEET_MAX + WMC_MAX)   /* objects left to others */
+#define MEV_SERVER     64             /* the server's players marked past ours, as on our server (RC_MAP_MAX is the hub's 1024 and left no room) */
+#define MEV_KEEP       (MEV_SERVER + NSLOT + 2 * WM_LOBBIES + 2 * MEET_MAX + WMC_MAX)   /* objects left to others */
 #define FN_WM_ROW      0x004b0d50u    /* thiscall row (package name, place, number) */
 #define FN_WM_ROWSHOW  0x00496a40u    /* thiscall row (place) */
 #define FN_WM_HIDES    0x004964d0u    /* cdecl (kind) -> its row is crossed */

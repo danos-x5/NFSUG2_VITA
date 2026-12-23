@@ -2236,9 +2236,10 @@ static void step_back(CPU *c, long f){
         if (!M.paid && nocribpay && !M.crib_go) mlog("the crib: no pay here (NFSU2_MPRACE_TEST_NOCRIBPAY)%s", "");
         if (!M.paid && !nocribpay){
             if (guest_rd32(G_SNAPSHOT) == 0 && f - M.since < 60 * 3) return;               /* (its INIT_COMPLETE) */
-            pay(c, 0, guest_rd32(G_SNAPSHOT) ? "" : "; the game's autosave is off: saved at the next save");
+            mpcredit_snapshot(c);                   /* (Autosave off: ours, so that the race is saved all the same) */
+            pay(c, 0, guest_rd32(G_SNAPSHOT) ? "" : "; no snapshot of the profile: saved at the next save");
         }
-        if (mpcredit_busy()){ M.next = f + 4; return; }                          /* (the sponsor pick, the movie) */
+        if (mpcredit_busy() || mpcredit_pending()){ M.next = f + 4; return; }     /* (the sponsor pick, the movie; a waiting win given first) */
         if (!M.crib_go){
             state_log("at the crib");
             send_to(c, MSG_CRIB_GO, gstr_tmp(c, "UI_CareerCrib.fng")); M.crib_go = 1; mlog("return to explore mode%s", "");

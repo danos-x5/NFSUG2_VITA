@@ -2334,7 +2334,7 @@ std::vector<std::string> Configurator::makeProblems() const
         m_name.state != NameState::Yours)
         problems.push_back(NameUnchecked);
     if (m_netStatus.pings && !m_netStatus.reachable)
-        problems.push_back(m_netStatus.xyz ? "nfsu2.xyz does not answer" : "The US server does not answer");
+        problems.push_back(m_netStatus.xyz ? "nfsu2.xyz does not answer" : "The Vita server does not answer");
     return problems;
 }
 

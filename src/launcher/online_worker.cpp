@@ -1,6 +1,8 @@
 // Settings' worker: a relay ping and the update manifest when asked, and the install of the update it offers.
 
 #include "online_worker.h"
+#include <cstring>
+#include "net_name.h"
 #include "net.h"
 #include "net_names.h"
 #include "net_ping.h"
@@ -37,9 +39,12 @@ struct OnlineWorker::Thread
 };
 
 OnlineWorker::OnlineWorker(const std::string& server, const std::string& namesServer, const std::string& manifestUrl,
-                           OnlineNames* names)
+                           OnlineNames* names, const uint8_t* raceKey)
     : m_server(server), m_namesServer(namesServer), m_url(manifestUrl), m_names(names)
 {
+    m_own = raceKey && !m_server.empty();
+    if (m_own)
+        memcpy(m_key.seed, raceKey, sizeof(m_key.seed));
     m_status.xyz = m_server.empty();
     m_thread = new Thread{ this };
     m_thread->id = sceKernelCreateThread("online_worker", &Thread::entry, 0x10000100, 256 * 1024, 0, 0, nullptr);
@@ -159,6 +164,11 @@ void OnlineWorker::run()
                 std::string error;
                 if (m_quit.load() || !net::start(CaFile, false, &error))
                     return Claim::NoAnswer;
+                if (m_own)                  // our server: the name is this Vita's from now on
+                {
+                    const Claim c = net::claimName(m_server, m_key, name, net::ClaimTimeoutMs);
+                    return c == Claim::Yours ? Claim::Free : c;
+                }
                 return net::checkName(m_namesServer, name, token);
             });
         }

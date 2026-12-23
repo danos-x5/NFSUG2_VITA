@@ -17,7 +17,7 @@
 #ifndef NFSU_CAR_JOBS_CORE
 #define NFSU_CAR_JOBS_CORE 1
 #endif
-static_assert(NFSU_CAR_JOBS_CORE == 1 || NFSU_CAR_JOBS_CORE == 2, "free roam's car jobs run on core 1 or 2");
+static_assert(NFSU_CAR_JOBS_CORE >= 1 && NFSU_CAR_JOBS_CORE <= 3, "free roam's car jobs run on core 1, 2 or 3");
 
 namespace pf { namespace jobs
 {
@@ -212,30 +212,34 @@ void start()
 #endif
 }
 
-#if NFSU_CAR_JOBS_CORE == 1
+#if NFSU_CAR_JOBS_CORE != 2
+int carLaneMask()
+{
 #ifdef __vita__
-const int CarLaneMask = Thread::Cpu1;
+    return Thread::Cpu0 << cores::roamCore(NFSU_CAR_JOBS_CORE);
 #else
-const int CarLaneMask = Thread::CpuDefault;
+    return Thread::CpuDefault;
 #endif
+}
 
-// Free roam's car tasks on core 1: below the render thread (64), above the network thread (96).
+// Free roam's car tasks on core 1 or 3: below the render thread (64), above the network thread (96).
 struct CarLane
 {
     LwMutex lock{"jobs_car"};
     Semaphore wake{"jobs_car_wake", 0};
     std::deque<std::pair<Task, void*>> tasks;   // guarded by lock
-    Thread thread{"jobs_car_core1", &entry, this, TaskPriority, WorkerStack, CarLaneMask};
+    Thread thread{"jobs_car", &entry, this, TaskPriority, WorkerStack, carLaneMask()};
 
     CarLane()
     {
         thread.start();
+        logInfo("jobs: free roam's car textures on core %d", cores::roamCore(NFSU_CAR_JOBS_CORE));
     }
 
     static int entry(void* self)
     {
         if (perf::enabled())
-            perf::trackThread("jobs_car_core1");
+            perf::trackThread("jobs_car");
         static_cast<CarLane*>(self)->run();
         return 0;
     }
@@ -331,7 +335,7 @@ void post(Task task, void* context)
 
 void postCar(Task task, void* context)
 {
-#if NFSU_CAR_JOBS_CORE == 1
+#if NFSU_CAR_JOBS_CORE != 2
     static CarLane* const s_lane = new CarLane();
     {
         LwLockGuard guard(s_lane->lock);
@@ -345,7 +349,7 @@ void postCar(Task task, void* context)
 
 bool carLane()
 {
-    return NFSU_CAR_JOBS_CORE == 1;
+    return NFSU_CAR_JOBS_CORE != 2;
 }
 
 }}

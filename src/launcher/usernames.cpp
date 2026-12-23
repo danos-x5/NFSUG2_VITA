@@ -534,8 +534,8 @@ void OnlineNames::work(const Checker& check)
             m_identity.autoName = roam::username::another(result == Claim::Taken ? base : std::string(), m_o.random);
             m_identity.autoBase = base;
             saveIdentity();
-            m_view.notice = name + (result == Claim::Taken ? " is claimed by another player at nfsu2.xyz"
-                                                           : " is not allowed at nfsu2.xyz") +
+            m_view.notice = name + (result == Claim::Taken ? " is claimed by another player at " + cfgui::ServerName
+                                                           : " is not allowed at " + cfgui::ServerName) +
                             ". Your username is now " + automatic() + ".";
         }
         answered(name, result);

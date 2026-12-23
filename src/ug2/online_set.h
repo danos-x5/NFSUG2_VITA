@@ -16,7 +16,8 @@ const char RefusalText[] =
 // The old placeholder for our own server (never answers): treated as unset, so the Online tab pings nfsu2.xyz.
 const char PlaceholderUsServer[] = "203.0.113.1:47210";
 // Our server for Vita races and the Online tab's ping when the cfg names none (online_server_us's default).
-const char DefaultUsServer[] = "85.155.184.174:47210";
+// The free-roam server's port; 47210 on the same machine is the race server of the games up to 0.9.10.
+const char DefaultUsServer[] = "85.155.184.174:47211";
 
 enum class Need { Any, On, Off, Equal };
 

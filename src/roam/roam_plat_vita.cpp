@@ -1,5 +1,6 @@
-// th0mk's roam_plat.h on the Vita: free roam's network is roam::Net over nfsu2.xyz's switch; Vita races (chat, race
-// lobbies, rules, the option C LAN) are roam::VitaNet to our server. The page's parts are none.
+// th0mk's roam_plat.h on the Vita. network=vita: free roam, chat and races are roam::VitaNet to our server, one session.
+// network=revived: free roam is roam::Net over nfsu2.xyz's switch, and Vita races (chat, race lobbies, rules, the
+// option C LAN) VitaNet beside it. The page's parts are none.
 // parse_peers and guard are copied from nfsu2-web runtime/roam_bsd.c (9e02302, MIT, LICENSE.nfsu2-web).
 #include "game.h"
 #include "crib.h"
@@ -44,6 +45,7 @@ extern "C" long roam_vita_frame_no(void);
 extern "C" int roam_vita_can_host(void);
 extern "C" rc_session* roam_game_race_session(void);
 extern "C" int roam_vita_races(void);
+extern "C" int roam_vita_own(void);
 extern "C" const char* language_name(void);
 
 namespace
@@ -86,33 +88,36 @@ bool serverAddress(const char* text, win32::net::Address* out)
 // Our server's key for our name: made once, kept in the cfg.
 bool vitaKey(uint8_t seed[32])
 {
-    const char* text = pf::Config::getString("online_races_key", "");
-    auto hex = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
-    bool ok = strlen(text) == 64;
-    for (int i = 0; ok && i < 32; ++i)
-    {
-        const int hi = hex(text[2 * i]), lo = hex(text[2 * i + 1]);
-        ok = hi >= 0 && lo >= 0;
-        seed[i] = uint8_t(hi << 4 | lo);
-    }
-    if (ok)
+    if (ug2::identity::parseRaceKey(pf::Config::getString("online_races_key", ""), seed))
         return true;
     ug2::identity::systemRandom(seed, 32);
-    char made[65];
-    for (int i = 0; i < 32; ++i)
-        snprintf(made + 2 * i, 3, "%02x", seed[i]);
-    pf::Config::set("online_races_key", made);
+    pf::Config::set("online_races_key", ug2::identity::raceKeyText(seed).c_str());
     if (!pf::Config::save())
         pf::logError("vita races: the key for our server is not saved in the cfg: another is made next time");
     return true;
 }
 
-void startVita(const rc_session* s)
+enum Network { NetworkVita, NetworkRevived, NetworkOff };
+
+int network()
 {
+    [[maybe_unused]] static const char* const names[] = { "vita", "revived", "off" };
+    return NFSU_DEV_CHOICE("network", names, 3, NetworkVita);
+}
+
+void event(void*, int ev, int peer, const char* text)
+{
+    roam_game_event(ev, peer, text);
+}
+
+// Our server: races alone beside nfsu2.xyz, or with s as its session free roam too.
+bool startVita(rc_session* s)
+{
+    const bool own = roam_vita_own();
     win32::net::Address server;
-    rc_session* race = roam_game_race_session();
+    rc_session* race = own ? s : roam_game_race_session();
     if (!race || !serverAddress(usServer(), &server))
-        return;
+        return false;
     roam::VitaNetConfig c;
     c.server = server;
     snprintf(c.name, sizeof(c.name), "%s", s->conf.name);
@@ -122,7 +127,10 @@ void startVita(const rc_session* s)
     snprintf(c.version, sizeof(c.version), "%s", NFSU_VERSION);
 #endif
     c.session = race;
-    c.event = &vitaEvent;
+    c.event = own ? &event : &vitaEvent;
+    c.freeRoam = own;
+    if (own)
+        snprintf(c.room, sizeof(c.room), "%s", roam::menuapi::joinRoom("", roam_plat_now_us()).c_str());
     c.lan = roam::game::lan();
     c.caps = uint8_t(roam::relay::CapServerRace | roam::relay::CapMenu | roam::relay::CapHost | roam::relay::CapRules);
     c.menu = &roam::menuapi::link();
@@ -141,20 +149,43 @@ void startVita(const rc_session* s)
         pf::logError("vita races: no link to our server %s (%d)", usServer(), r);
         delete s_vnet;
         s_vnet = nullptr;
-        return;
+        return false;
     }
-    pf::logInfo("vita races: our server %s as %s, beside %s's free roam", usServer(), c.name,
-                s_server.c_str());
+    if (own)
+        pf::logInfo("roam: free roam and races on our server %s as %s", usServer(), c.name);
+    else
+        pf::logInfo("vita races: our server %s as %s, beside %s's free roam", usServer(), c.name, s_server.c_str());
+    return true;
+}
+
+roam::State vitaState()
+{
+    if (!s_vnet)
+        return roam::State::Off;
+    switch (s_vnet->state())
+    {
+    case roam::VitaNet::State::Joining: return roam::State::Joining;
+    case roam::VitaNet::State::Online: return roam::State::Online;
+    case roam::VitaNet::State::Refused: return roam::State::Refused;
+    case roam::VitaNet::State::Failed: return roam::State::Failed;
+    default: return roam::State::Off;
+    }
+}
+
+// Free roam's network.
+roam::State netState()
+{
+    return roam_vita_own() ? vitaState() : s_net ? s_net->state() : roam::State::Off;
+}
+
+bool netRuns()
+{
+    return roam_vita_own() ? s_vnet != nullptr : s_net != nullptr;
 }
 
 bool vitaOnline()
 {
     return s_vnet && s_vnet->state() == roam::VitaNet::State::Online;
-}
-
-void event(void*, int ev, int peer, const char* text)
-{
-    roam_game_event(ev, peer, text);
 }
 
 // "host[:port]" (TLS) or "ws://host:port" (a local test switch).
@@ -202,12 +233,21 @@ int roam_plat_test_mode(void)
 int roam_plat_start(const roam_plat_cfg* cfg, rc_session* s)
 {
     (void)cfg;
-    if (s_net)
+    if (s_net || s_vnet)
         return -1;
-    [[maybe_unused]] static const char* const networks[] = { "revived", "off" };
-    const int network = NFSU_DEV_CHOICE("network", networks, 2, 0);
+    const int network = ::network();
+    if (network == NetworkVita)
+    {
+        s_server = "Vita server";
+        if (!roam_vita_own())
+        {
+            pf::logError("roam: online_server_us \"%s\" is no server, or online_races is off: free roam stays offline", usServer());
+            return -1;
+        }
+        return startVita(s) ? 0 : -1;
+    }
     const char* server = NFSU_DEV_STRING("revived_server", "nfsu2.xyz");
-    if (network != 0)
+    if (network != NetworkRevived)
     {
         pf::logInfo("roam: network is off: free roam stays offline");
         return -1;
@@ -297,9 +337,21 @@ int roam_vita_races(void)
     return on;
 }
 
+// Free roam is on our server too, on the session its races are on.
+int roam_vita_own(void)
+{
+    static int own = -1;
+    if (own < 0)
+        own = network() == NetworkVita && roam_vita_races();
+        roam::menuapi::RoamLobbies = own != 0;  // our server's lobbies in the menu, not nfsu2.xyz's worlds
+    return own;
+}
+
 // The server's refusal of our join (relay::Reason), 0 while none.
 uint8_t roam_vita_refusal(void)
 {
+    if (roam_vita_own())
+        return vitaState() == roam::State::Refused ? s_vnet->refusal() : 0;
     return s_net && s_net->state() == roam::State::Refused ? s_net->refusal() : 0;
 }
 
@@ -556,12 +608,12 @@ int roam_vita_net_state(void)
 {
     static_assert(int(roam::State::Joining) == roam::crib::NetJoining && int(roam::State::Failed) == roam::crib::NetFailed,
                   "crib.h NetState");
-    return int(s_net ? s_net->state() : roam::State::Off);
+    return int(netState());
 }
 
 int roam_vita_net_down(void)
 {
-    const roam::State st = s_net ? s_net->state() : roam::State::Off;
+    const roam::State st = netState();
     return st == roam::State::Off || st == roam::State::Refused || st == roam::State::Failed;
 }
 
@@ -688,7 +740,14 @@ void roam_plat_notice(const char* name, const char* what)
 }
 
 int roam_plat_hint(const char*) { return 0; }
-int roam_plat_lobby(const char*) { return 0; }
+// The race lobby's state: the online menu's race panel and lobby label show it, so with the menu on the game's line at
+// the top centre (mp_line: waiting for players, n of m, joining, starting) is not drawn (user, 24 Dec).
+int roam_plat_lobby(const char*)
+{
+    static const char* const Modes[] = { "off", "on", "fake" };
+    static const int menu = NFSU_DEV_CHOICE("online_menu", Modes, 3, 1);
+    return menu != 0;
+}
 // World 4's rule over the player's own, logged as it changes.
 int roam_plat_solid(void)
 {
@@ -737,6 +796,8 @@ uint32_t roam_plat_room(char name[64])
         worldAt = pf::ticksUs();
     }
 #endif
+    if (roam_vita_own())                // the lobby our server put us in
+        return s_vnet ? s_vnet->roomKey(name) : (name[0] = 0, 0u);
     snprintf(name, 64, "%s", s_roomName.c_str());
     return s_roomGen;
 }
@@ -785,6 +846,14 @@ Status status()
 {
     Status st;
     st.server = s_server;
+    if (roam_vita_own())
+    {
+        st.state = int(netState());
+        st.phase = netState() == roam::State::Online ? Phase::Online : netState() == roam::State::Joining ? Phase::Connecting
+                                                                                                           : Phase::Off;
+        st.vip = s_vnet ? s_vnet->vip() : 0;
+        return st;
+    }
     if (!s_net)
         return st;
     const Link::Status l = s_net->linkStatus();
@@ -890,27 +959,27 @@ bool canHost()
 
 bool requestJoin(uint32_t race, float x, float y, uint32_t lobby)
 {
-    return s_net && (lobby ? roam_game_join_lobby(lobby) : roam_game_join(race, x, y));
+    return netRuns() && (lobby ? roam_game_join_lobby(lobby) : roam_game_join(race, x, y));
 }
 
 JoinState joinState()
 {
     static_assert(int(JoinState::Failed) == ROAM_JOIN_FAILED && int(JoinState::Travelling) == ROAM_JOIN_TRAVELLING, "xyzseen.h");
     const char* why;
-    return s_net ? JoinState(roam_game_join_state(&why)) : JoinState::Idle;
+    return netRuns() ? JoinState(roam_game_join_state(&why)) : JoinState::Idle;
 }
 
 const char* joinReason()
 {
     const char* why = "";
-    if (s_net)
+    if (netRuns())
         roam_game_join_state(&why);
     return why;
 }
 
 void leaveLobby()
 {
-    if (s_net)
+    if (netRuns())
         roam_game_join_leave();
 }
 

@@ -1,5 +1,5 @@
-// An online trip's city: no AI racers if online_ai_racers is off (one parked challenger, whose record friends' cars
-// copy); no traffic unless online_traffic.
+// An online trip's city: AI racers and traffic as offline (user, 24 Dec); online_ai_racers off leaves one parked challenger,
+// whose record friends' cars copy, and online_traffic off no traffic.
 
 #include "../../roam/game.h"
 #include <native/common.h>
@@ -31,7 +31,7 @@ bool refused()
 
 bool racersRefused()
 {
-    return refused() && !NFSU_DEV_BOOL_CACHED("online_ai_racers", false);
+    return refused() && !NFSU_DEV_BOOL_CACHED("online_ai_racers", true);
 }
 
 }
@@ -45,7 +45,7 @@ void sub_53f000(win32::WinApplication* app, x86::CPU& cpu)
         rc::st32(cpu.esp + 4, Kept);
     }
     sub_53f000_guest(app, cpu);
-    if (refused() && rc::ld32(Track) == City && !NFSU_DEV_BOOL_CACHED("online_traffic", false))
+    if (refused() && rc::ld32(Track) == City && !NFSU_DEV_BOOL_CACHED("online_traffic", true))
         rc::st32(TrafficLevel, 0);
 }
 

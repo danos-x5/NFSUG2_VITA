@@ -310,7 +310,10 @@ public:
     virtual void signIn(const std::string&, const std::string&) {}
 };
 const char* const AccountMissing = "No nfsu2.xyz account is set up";
-const char* const NameUnchecked = "The username is not checked at nfsu2.xyz yet";
+const char* const NameUnchecked = "The username is not checked yet";
+// Where names are checked and free roam plays, as the texts say it: "nfsu2.xyz", or our server's ServerOwn.
+inline std::string ServerName = "nfsu2.xyz";
+const char* const ServerOwn = "the Vita server";
 
 // The system's keyboard over the screen; the launcher's is launcher::VitaKeyboard.
 class Keyboard

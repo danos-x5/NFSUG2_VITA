@@ -116,6 +116,8 @@ int career_fe_active(const char *name);
 
 #define G_STRPOOL       0x00838428u   /* the career tables' strings: a race's name at +[race +0] (u16) */
 #define G_SNAPSHOT      0x00851148u   /* the crib's snapshot of the profile (0: none) */
+#define G_PROFILE       0x0083a9d0u   /* the profile's object: +0xA108 its Autosave option ([0x844AD8]), +0x16778 the snapshot */
+#define FN_SNAPSHOT     0x0052a460u   /* thiscall profile (forced), ret 4: the snapshot, if none; without forced only with Autosave on */
 #define G_POINTS        0x007f7ac8u   /* the margin's points by race type: 7 x 0x1C (+0 type, +4 its first step) */
 #define RACE_SZ         0x88u
 #define C_RESULTS       0xd24u        /* the race's results: +2 pay, +3 do not pay (RaceWon) */
@@ -665,6 +667,15 @@ int mpcredit_win(CPU *c, uint32_t race, float margin, int in_roam){
     return ok;
 }
 int mpcredit_pending(void){ return g_pend.n; }
+int mpcredit_snapshot(CPU *c){
+    if (guest_rd32(G_SNAPSHOT)) return 1;
+    uint32_t forced = 1;
+    call(c, FN_SNAPSHOT, G_PROFILE, 1, &forced);
+    int ok = guest_rd32(G_SNAPSHOT) != 0;
+    fprintf(stderr, "[mpcredit] f=%ld the profile's Autosave is off: %s\n", autotest_frame(),
+            ok ? "a snapshot of it taken, so that Return to Explore Mode saves the online race" : "no snapshot could be taken: not saved");
+    return ok;
+}
 
 /* per frame: the sponsor question and the movie of a win (ui_frame); the waiting wins in the crib, one at a time
  * (each with its own question and movie), once the crib took its snapshot of the profile (180 frames at most: the
@@ -693,11 +704,12 @@ void mpcredit_frame(CPU *c){
     long f = autotest_frame();
     if (!g_pend.since) g_pend.since = f;
     if (!guest_rd32(G_SNAPSHOT) && f - g_pend.since < 180) return;
+    mpcredit_snapshot(c);                          /* (an online race's win: saved whatever Autosave says) */
     uint32_t r = g_pend.race[0]; float m = g_pend.margin[0];
     for (int i = 1; i < g_pend.n; i++){ g_pend.race[i - 1] = g_pend.race[i]; g_pend.margin[i - 1] = g_pend.margin[i]; }
     g_pend.n--;
     if (!race_in_table(r) || event_won(MR32(r + 8u))){ fprintf(stderr, "[mpcredit] f=%ld a waiting win: won already or gone, left\n", f); pend_write(); return; }
-    fprintf(stderr, "[mpcredit] f=%ld the waiting win of %s, in the crib%s\n", f, race_name(r), guest_rd32(G_SNAPSHOT) ? "" : " (no snapshot: the autosave is off)");
+    fprintf(stderr, "[mpcredit] f=%ld the waiting win of %s, in the crib%s\n", f, race_name(r), guest_rd32(G_SNAPSHOT) ? "" : " (no snapshot: not saved)");
     if (win_now(c, r, m)) pend_given(r, m); else pend_write();
 }
 

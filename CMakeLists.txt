@@ -476,6 +476,13 @@ elseif(NOT DEFINED NFSU_PLAIN_ART AND NOT DEV_TOOLS AND NOT DEV_SETTINGS)
                       "or configure with -DNFSU_PLAIN_ART=ON for the plain ones.")
 endif()
 message(STATUS "Icon and LiveArea images: ${NFSU_ART_DIR}")
+# The LiveArea's background picture (pic0.png), with the logo images when there is one (user, 24 Dec).
+set(NFSU_VPK_PIC0 "")
+set(NFSU_VPK_PIC0_DEPENDS "")
+if(EXISTS "${NFSU_ART_DIR}/pic0.png")
+  set(NFSU_VPK_PIC0 -a "${NFSU_ART_DIR}/pic0.png=sce_sys/pic0.png")
+  set(NFSU_VPK_PIC0_DEPENDS "${NFSU_ART_DIR}/pic0.png")
+endif()
 
 # Packaged here, not with vita_create_vpk: that macro breaks on folders with spaces in their names.
 set(NFSU_SELF "${CMAKE_BINARY_DIR}/NFSU2VITA.self")
@@ -512,6 +519,7 @@ add_custom_command(OUTPUT "${NFSU_VPK}"
           -a "${NFSU_ART_DIR}/livearea/contents/bg.png=sce_sys/livearea/contents/bg.png"
           -a "${NFSU_ART_DIR}/livearea/contents/startup.png=sce_sys/livearea/contents/startup.png"
           -a "${NFSU_TEMPLATE}=sce_sys/livearea/contents/template.xml"
+          ${NFSU_VPK_PIC0}
           ${NFSU_VPK_UPDATE_ART}
           -a "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/mods.png=sce_sys/livearea/contents/mods.png"
           -a "${CMAKE_SOURCE_DIR}/src/ug2/online_set.txt=online_set.txt"
@@ -520,7 +528,7 @@ add_custom_command(OUTPUT "${NFSU_VPK}"
           ${NFSU_VPK_VIS}
           -s "${NFSU_SFO}" -b "${NFSU_VPK_EBOOT}" "${NFSU_VPK}"
   DEPENDS "${NFSU_SFO}" "${NFSU_SELF}" "${NFSU_LAUNCH_SELF}" "${NFSU_TEMPLATE}" "${NFSU_ART_DIR}/icon0.png"
-          "${NFSU_ART_DIR}/livearea/contents/bg.png" "${NFSU_ART_DIR}/livearea/contents/startup.png"
+          "${NFSU_ART_DIR}/livearea/contents/bg.png" "${NFSU_ART_DIR}/livearea/contents/startup.png" ${NFSU_VPK_PIC0_DEPENDS}
           "${CMAKE_SOURCE_DIR}/sce_sys/livearea/contents/mods.png" ${NFSU_VPK_HELPER_DEPENDS}
           "${CMAKE_SOURCE_DIR}/src/ug2/online_set.txt"
           ${NFSU_VIS_TABLES}

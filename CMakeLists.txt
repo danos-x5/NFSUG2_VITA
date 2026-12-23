@@ -31,8 +31,8 @@ endif()
 
 set(VITA_APP_NAME "NFS Underground 2")
 set(VITA_TITLEID  "NFSU2VITA")
-set(NFSU_VERSION  "0.9.10")
-# The system's NN.NN has no 0.9.10: it stays 00.99 until 1.0.0.
+set(NFSU_VERSION  "0.9.11")
+# The system's NN.NN has no 0.9.11: it stays 00.99 until 1.0.0.
 set(VITA_VERSION  "00.99")
 
 option(NFSU_LOG_DEBUG        "Verbose runtime logging" OFF)
